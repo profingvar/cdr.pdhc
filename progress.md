@@ -2302,3 +2302,6 @@ Contract: ../plans/record_pdhc_extract_contract.md (`pdhc.patient-extract/1`).
 - `__init__.py` reads `DASHBOARD_JOURNAL_WRITE_KEY` (new env key, cdr1 only, D1; set by operator script rc15, step 2). `fhir_write.py` refusal text: "only through /api/v1/record".
 - Tests: `tests/test_record_writers_1064.py` (18). Suite **944 passed** (926 before). Controls (PYTHONDONTWRITEBYTECODE=1): ownership reverted to own-rows-only (`row.source != caller`) -> 2 fail; per-writer lookup replaced by record's key for every name -> 8 fail.
 - Deploy: cdr1, cdr2, cdr3 (one codebase, #944). Without the key no behaviour changes. Files: cdr_app/app/api/record_write.py, cdr_app/app/api/fhir_write.py, cdr_app/app/__init__.py.
+
+## #1064 step 1 deployed 2026-11-27 (dormant)
+- 708380a on cdr1/2/3 (image :pre1064). dashboard.pdhc is a second journal writer; DASHBOARD_JOURNAL_WRITE_KEY unset, so the door admits it nobody until rc15 (cdr1 only, D1).
