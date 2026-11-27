@@ -89,6 +89,10 @@ def create_app(config_override=None):
     # KNOWN_FHIR_SERVICES) and writes Encounter + ClinicalImpression through
     # /api/v1/record. cdr1 only (D1); empty admits nobody.
     app.config["RECORD_PDHC_SERVICE_KEY"] = os.environ.get("RECORD_PDHC_SERVICE_KEY", "")
+    # #1064: dashboard.pdhc's WRITE key for /api/v1/record (the journal moved
+    # there). Its own key, not DASHBOARD_PDHC_SERVICE_KEY, so a leaked read key
+    # can never write. Empty = the door admits dashboard nobody (D1: cdr1 only).
+    app.config["DASHBOARD_JOURNAL_WRITE_KEY"] = os.environ.get("DASHBOARD_JOURNAL_WRITE_KEY", "")
 
     # Read-side lockdown (#293). When true, only X-Source-Service:
     # dashboard.pdhc is permitted on read endpoints. Ingest paths are

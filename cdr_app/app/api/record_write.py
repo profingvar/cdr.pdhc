@@ -17,8 +17,11 @@ Here the whole surface is two verbs on two types, nothing else is routable
 (no DELETE, no Bundle), and every request must say WHO it acts for.
 
 Per request, all required:
-  X-Source-Service: record.pdhc  +  X-Service-Key: RECORD_PDHC_SERVICE_KEY
-      (unset key = this door admits nobody; D1: set on cdr1 only)
+  X-Source-Service + X-Service-Key, looked up PER WRITER in WRITERS (#1064):
+      record.pdhc    -> RECORD_PDHC_SERVICE_KEY
+      dashboard.pdhc -> DASHBOARD_JOURNAL_WRITE_KEY (the journal moved there)
+      An unset key admits that writer nobody (D1: set on cdr1 only). One
+      writer's key presented under the other's name is refused.
   X-Operator-User-Guid  the professional record authenticated (a GUID)
   X-Patient-Org-Guid    the patient's care unit (Rule 24 scopes on it)
 Optional: X-Operator-User-Role, X-Org-Guid (performer org), X-Request-Id.
@@ -27,8 +30,9 @@ Rules:
   * POST always CREATES. A body id that already exists is 409; the dedup
     path is never used, so a POST can never land on another writer's row
     (an icd11 Encounter with the same start, say).
-  * PUT makes version n+1 of a row record.pdhc itself wrote, for the same
-    patient, and requires If-Match (428 without it, 412 when stale). The
+  * PUT makes version n+1 of a row a JOURNAL writer wrote (any of
+    JOURNAL_SOURCES, #1064: dashboard must be able to correct and cancel the
+    posts record wrote before the move), for the same patient, and requires If-Match (428 without it, 412 when stale). The
     old version moves to *_history, which is append-only (history_guard).
   * Each accepted write keeps the request as it arrived in ingest_raw (so
     it is in the patient's access log, #1045) and an audit_log row
@@ -52,8 +56,16 @@ log = logging.getLogger(__name__)
 
 bp = Blueprint("record_write", __name__)
 
-SOURCE = "record.pdhc"
-CONFIG_KEY = "RECORD_PDHC_SERVICE_KEY"
+#: #1064: who may write through this door, and the config key holding each
+#: writer's OWN key. A writer is admitted only with its own key under its own
+#: name; the stored source is the real caller, so the history says who wrote
+#: which version.
+WRITERS = {"record.pdhc": "RECORD_PDHC_SERVICE_KEY",
+           "dashboard.pdhc": "DASHBOARD_JOURNAL_WRITE_KEY"}
+#: Whose rows may be VERSIONED here. Kept separate from WRITERS on purpose:
+#: when record.pdhc stops writing (#1064 step 6) its old rows must still be
+#: correctable, so it stays in this set after it leaves WRITERS.
+JOURNAL_SOURCES = frozenset({"record.pdhc", "dashboard.pdhc"})
 #: The ONLY types record.pdhc may write (plan s4.1).
 RECORD_WRITE_TYPES = frozenset({"Encounter", "ClinicalImpression"})
 
@@ -71,29 +83,41 @@ def _guid(value) -> str | None:
 
 
 def authenticate() -> tuple[bool, tuple | None]:
-    """(True, None) for record.pdhc with its key, else (False, response)."""
+    """(True, None) for a WRITERS entry with its own key, else (False, response).
+
+    On success the caller's name is in ``g.record_writer``.
+    """
     source = (request.headers.get("X-Source-Service") or "").strip()
     key = (request.headers.get("X-Service-Key") or "").strip()
     if not source or not key:
         return False, (jsonify(_outcome("login", "missing X-Source-Service or "
                                         "X-Service-Key")), 401)
-    expected = current_app.config.get(CONFIG_KEY, "") or ""
-    if source != SOURCE:
-        return False, (jsonify(_outcome("forbidden", "only record.pdhc writes "
-                                        "through /api/v1/record")), 403)
+    config_key = WRITERS.get(source)
+    if config_key is None:
+        return False, (jsonify(_outcome(
+            "forbidden", f"only {', '.join(sorted(WRITERS))} write through "
+            "/api/v1/record")), 403)
+    expected = current_app.config.get(config_key, "") or ""
     if not expected:
         log.warning("record write refused: %s is unset on this CDR, so the "
-                    "door admits nobody (#1054, D1: cdr1 only)", CONFIG_KEY)
+                    "door admits %s nobody (#1054/#1064, D1: cdr1 only)",
+                    config_key, source)
         return False, (jsonify(_outcome("forbidden", "invalid service key")), 403)
     if not hmac.compare_digest(key.encode(), expected.encode()):
         return False, (jsonify(_outcome("forbidden", "invalid service key")), 403)
+    g.record_writer = source
     return True, None
+
+
+def _writer() -> str:
+    """The authenticated writer of this request (set by authenticate())."""
+    return g.get("record_writer") or "unknown"
 
 
 def _audit(event: str, *, user, patient, snapshot: dict) -> None:
     db.session.add(AuditLog(
         event_type=event, actor_guid=user, data_subject_guid=patient,
-        source_service=SOURCE,
+        source_service=_writer(),
         correlation_id=request.headers.get("X-Correlation-Id"),
         ip_address=request.remote_addr, payload_snapshot=snapshot))
 
@@ -142,7 +166,7 @@ def _write(resource_type: str, guid: str | None):
 
     if resource_type not in RECORD_WRITE_TYPES:
         return _refuse(403, "forbidden",
-                       f"record.pdhc may write only "
+                       f"{_writer()} may write only "
                        f"{', '.join(sorted(RECORD_WRITE_TYPES))}", **kw)
     if not user:
         return _refuse(422, "required", "X-Operator-User-Guid (the acting "
@@ -179,9 +203,11 @@ def _write(resource_type: str, guid: str | None):
         if row is None:
             return _refuse(404, "not-found", f"{resource_type}/{target} does not "
                            "exist; POST creates", **kw)
-        if row.source != SOURCE:
+        if row.source not in JOURNAL_SOURCES:
             return _refuse(409, "conflict", f"{resource_type}/{target} was not "
-                           "written by record.pdhc and is not versioned here", **kw)
+                           "written by a journal writer "
+                           f"({', '.join(sorted(JOURNAL_SOURCES))}) and is not "
+                           "versioned here", **kw)
         if row.patient_guid != patient:
             return _refuse(409, "conflict", "a new version cannot move the "
                            "resource to another patient", **kw)
@@ -197,9 +223,10 @@ def _write(resource_type: str, guid: str | None):
     from app.services.resource_writer import WriteContext
 
     # The whole-system assertion gate (#857/#874) reads the caller from here;
-    # record.pdhc is named for no library, so a code it may not assert is
-    # refused exactly as for any other service.
-    g.access_blob = {"service_source": SOURCE, "user_type": "service",
+    # no journal writer is named for any library, so a code it may not assert
+    # is refused exactly as for any other service.
+    source = _writer()
+    g.access_blob = {"service_source": source, "user_type": "service",
                      "is_su_admin": False, "user_guid": None}
     operation = "create" if guid is None else "update"
     try:
@@ -208,7 +235,7 @@ def _write(resource_type: str, guid: str | None):
                        "on_behalf_role": (request.headers.get("X-Operator-User-Role")
                                           or None),
                        "patient_org_guid": porg}
-        raw = IngestRaw(source_service=SOURCE,
+        raw = IngestRaw(source_service=source,
                         source_system_id=request.headers.get("X-Request-Id"),
                         patient_guid=patient, payload_json=raw_payload,
                         payload_hash=IngestRaw.compute_hash(raw_payload),
@@ -218,7 +245,7 @@ def _write(resource_type: str, guid: str | None):
         db.session.flush()
         ctx = WriteContext(
             org_guid=(request.headers.get("X-Org-Guid") or "").strip() or None,
-            patient_org_guid=porg, source=SOURCE,
+            patient_org_guid=porg, source=source,
             source_request_id=request.headers.get("X-Request-Id"),
             if_match_etag=if_match, ingest_raw_guid=raw.guid,
             mapping_version=current_app.config.get("MAPPING_VERSION"))

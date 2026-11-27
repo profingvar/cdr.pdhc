@@ -2296,3 +2296,9 @@ Contract: ../plans/record_pdhc_extract_contract.md (`pdhc.patient-extract/1`).
 
 ## #1061 patient-org tag for record.pdhc (2026-11-27, local)
 - Observation reads with record.pdhc's key carry meta.tag urn:pdhc:patient-org-guid = patient_org_guid (never org_guid); stored raw_json untouched; other callers unchanged. Suite 920 -> 926 passed; the 3 positive tests fail with the tagging removed. Not yet deployed (cdr1/2/3, fhir_read.py only).
+
+## #1064 step 1 — /api/v1/record gets a second writer (2026-11-27, LOCAL, not deployed)
+- `record_write.py`: `WRITERS = {record.pdhc: RECORD_PDHC_SERVICE_KEY, dashboard.pdhc: DASHBOARD_JOURNAL_WRITE_KEY}`; key looked up per `X-Source-Service`; unset key admits that writer nobody. PUT ownership is `row.source in JOURNAL_SOURCES` (both), so dashboard can version posts record wrote; a row of any other source stays 409. IngestRaw / AuditLog / WriteContext carry the REAL caller.
+- `__init__.py` reads `DASHBOARD_JOURNAL_WRITE_KEY` (new env key, cdr1 only, D1; set by operator script rc15, step 2). `fhir_write.py` refusal text: "only through /api/v1/record".
+- Tests: `tests/test_record_writers_1064.py` (18). Suite **944 passed** (926 before). Controls (PYTHONDONTWRITEBYTECODE=1): ownership reverted to own-rows-only (`row.source != caller`) -> 2 fail; per-writer lookup replaced by record's key for every name -> 8 fail.
+- Deploy: cdr1, cdr2, cdr3 (one codebase, #944). Without the key no behaviour changes. Files: cdr_app/app/api/record_write.py, cdr_app/app/api/fhir_write.py, cdr_app/app/__init__.py.

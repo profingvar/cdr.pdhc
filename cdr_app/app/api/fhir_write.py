@@ -158,8 +158,8 @@ def _write_one(fhir: dict, ctx: WriteContext, *,
     if rt in RECORD_ONLY_TYPES and not via_record:
         return _operation_outcome(
             "error", "forbidden",
-            f"{rt} is written only by record.pdhc through /api/v1/record "
-            f"(#1054)"), 403, {}
+            f"{rt} is written only through /api/v1/record "
+            f"(#1054, #1064)"), 403, {}
 
     # #857 / #874 — checked BEFORE canonicalisation, which costs an upstream
     # round trip we would only throw away. This is an authorisation refusal,
