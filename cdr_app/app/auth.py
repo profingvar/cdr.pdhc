@@ -153,9 +153,10 @@ def _public_path(path: str) -> bool:
         # (app/api/access_log.py, the operator's SSO bearer). The loader's
         # service-key path would make any key SU-equivalent there.
         or path.startswith("/api/v1/access-log/")
-        # #1054: record.pdhc's WRITE door (app/api/record_write.py) checks
-        # its own key, type allowlist and on-behalf headers. Through the
-        # loader it would meet record's READ-ONLY entry below and be refused.
+        # #1054: the journal's WRITE door (app/api/record_write.py; its only
+        # writer is dashboard.pdhc since #1064) checks its own key, type
+        # allowlist and on-behalf headers. Through the loader it would meet
+        # the writer's READ-ONLY entry below and be refused.
         or path == "/api/v1/record" or path.startswith("/api/v1/record/")
         # #1059: a patient's extract authenticates a PERSON itself
         # (app/api/patient_extract.py), like the access log.
@@ -194,14 +195,14 @@ KNOWN_FHIR_SERVICES = {
     #
     # WRITE (and read), so deliberately NOT in READ_ONLY_SERVICE_SOURCES below.
     "icd11.pdhc":     "ICD11_PDHC_SERVICE_KEY",
-    # #1054 (record.pdhc, plan s4.1): the journal READS here what it signs
-    # and attests, on behalf of a professional it has authenticated and
-    # checked with eps care-access-check (spärr, nödöppning). READ-ONLY on
+    # #1054 (record.pdhc, plan s4.1): record READS here, on behalf of a
+    # professional it has authenticated and checked with eps
+    # care-access-check (spärr, nödöppning) -- since #1064 only for its
+    # lab-report export (the journal moved to dashboard.pdhc). READ-ONLY on
     # this surface (READ_ONLY_SERVICE_SOURCES) and only under /api/v1/fhir/
-    # (SERVICE_PATH_PREFIXES). Its writes -- Encounter and ClinicalImpression
-    # only -- go through its own door, /api/v1/record (app/api/record_write.py).
-    # D1: record writes to cdr1 only, so cdr2/cdr3 leave the key unset and
-    # this entry admits nobody there.
+    # (SERVICE_PATH_PREFIXES). It writes nowhere: #1064 step 6 removed it
+    # from the /api/v1/record door's WRITERS. D1: cdr1 only, so cdr2/cdr3
+    # leave the key unset and this entry admits nobody there.
     "record.pdhc":    "RECORD_PDHC_SERVICE_KEY",
 }
 
@@ -298,8 +299,9 @@ def _service_key_outcome(app):
 # (token exchange) and ips — neither is a CDR. It is an active READER, so it is
 # narrowed rather than retired the way monitor.pdhc was (#727).
 #
-# record.pdhc added by #1054: it writes, but never through this surface; its
-# writes have their own door (/api/v1/record) with a two-type allowlist.
+# record.pdhc added by #1054: it wrote, but never through this surface (its
+# writes had their own door, /api/v1/record); since #1064 step 6 it does not
+# write at all, and this narrowing keeps it that way here.
 READ_ONLY_SERVICE_SOURCES = frozenset({"analyse.pdhc", "dashboard.pdhc",
                                        "record.pdhc"})
 

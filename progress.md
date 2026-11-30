@@ -2305,3 +2305,9 @@ Contract: ../plans/record_pdhc_extract_contract.md (`pdhc.patient-extract/1`).
 
 ## #1064 step 1 deployed 2026-11-27 (dormant)
 - 708380a on cdr1/2/3 (image :pre1064). dashboard.pdhc is a second journal writer; DASHBOARD_JOURNAL_WRITE_KEY unset, so the door admits it nobody until rc15 (cdr1 only, D1).
+
+## #1064 step 6 — record.pdhc leaves the write door (2026-11-30, LOCAL, not deployed)
+- `record_write.py`: `WRITERS = {dashboard.pdhc: DASHBOARD_JOURNAL_WRITE_KEY}` only. `JOURNAL_SOURCES` keeps both, so dashboard can still version posts record wrote before the cutover. record.pdhc's read entry (`KNOWN_FHIR_SERVICES`, `SERVICE_PATH_PREFIXES`, `READ_ONLY_SERVICE_SOURCES`, `PATIENT_ORG_TAG_SERVICES`, `ON_BEHALF_SERVICES`) unchanged — its lab export needs it. Comments/docs say the door is the journal's, dashboard its only writer.
+- Tests: `test_record_writers_1064.py` reworked (record's rows from before step 6 are made with the step-1 map restored for the setup only), new `test_record_is_no_longer_a_writer`, `test_record_cannot_version_even_its_own_old_row`, `test_control_record_back_in_the_map_would_write`; `test_record_stage2_1054.py` and `test_patient_extract_1059.py` write through the door as dashboard.pdhc; new `test_records_own_key_no_longer_opens_the_door`.
+- Suite **946 passed** (944 before). Control (PYTHONDONTWRITEBYTECODE=1): record restored to `WRITERS` -> 6 fail.
+- No migration, no env change (`RECORD_PDHC_SERVICE_KEY` stays as record's read key). Deploy cdr1/cdr2/cdr3 (one codebase): `cdr_app/app/api/record_write.py`, `cdr_app/app/auth.py`, `cdr_app/app/api/fhir_write.py`, `cdr_app/app/api/fhir_api.py`, `cdr_app/app/__init__.py` (comments only in the last four). Must follow record's step 6 deploy only in the sense that record no longer writes; the order does not matter because record release F already writes nothing.

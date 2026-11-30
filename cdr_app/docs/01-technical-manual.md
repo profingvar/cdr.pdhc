@@ -553,7 +553,7 @@ Sibling services may read/write the FHIR surface with a service key
 | `dashboard.pdhc` | `DASHBOARD_PDHC_SERVICE_KEY` | analyse-layer + clinical reader |
 | `analyse.pdhc` | `ANALYSE_PDHC_SERVICE_KEY` | extracted analyse-layer reader (#541) |
 
-| `record.pdhc` | `RECORD_PDHC_SERVICE_KEY` | journal (#1054): **read-only** here and confined to `/api/v1/fhir/` (`SERVICE_PATH_PREFIXES`); writes go through §5.2c. In `read_audit.ON_BEHALF_SERVICES`. cdr1 only (D1) |
+| `record.pdhc` | `RECORD_PDHC_SERVICE_KEY` | utlämnande service (#1054; the journal moved to dashboard.pdhc, #1064): **read-only** here and confined to `/api/v1/fhir/` (`SERVICE_PATH_PREFIXES`), for its lab-report export. Writes nothing anywhere since #1064 step 6. In `read_audit.ON_BEHALF_SERVICES`. cdr1 only (D1) |
 
 Under `CDR_READ_LOCKDOWN`, only `dashboard.pdhc` and `analyse.pdhc` may take
 a **read** path; every listed service may still **write**. A valid
@@ -561,27 +561,37 @@ service-key request gets a synthetic `is_su_admin` blob tagged with
 `service_source`, which downstream code uses to distinguish machine writes
 from human operators.
 
-### 5.2c record.pdhc's write door — `/api/v1/record` (#1054)
+### 5.2c The journal's write door — `/api/v1/record` (#1054, #1064)
+
+Built for record.pdhc (#1054). The journal moved to dashboard.pdhc (#1064,
+cutover 2026-11-29): step 1 added `WRITERS` (name -> that writer's OWN key)
+and made PUT ownership a set (`JOURNAL_SOURCES`); step 6 removed
+`record.pdhc` from `WRITERS`. **The only writer is `dashboard.pdhc`**
+(`DASHBOARD_JOURNAL_WRITE_KEY`, never its read key). `record.pdhc` stays in
+`JOURNAL_SOURCES` so the posts it wrote before the move can still be
+corrected and voided by dashboard. The path keeps its name (B2).
 
 `POST /api/v1/record/fhir/<Encounter|ClinicalImpression>` (create) and
 `PUT /api/v1/record/fhir/<Encounter|ClinicalImpression>/<guid>` (new
 version), `app/api/record_write.py`, self-authenticating
 (`auth._public_path`). No other type, no DELETE, no Bundle.
 
-- Headers, all required: `X-Source-Service: record.pdhc`, `X-Service-Key`
-  (= `RECORD_PDHC_SERVICE_KEY`; unset = the door admits nobody),
+- Headers, all required: `X-Source-Service: dashboard.pdhc`, `X-Service-Key`
+  (= `DASHBOARD_JOURNAL_WRITE_KEY`; unset = the door admits nobody; any other
+  name, including `record.pdhc`, is 403),
   `X-Operator-User-Guid` (the acting professional), `X-Patient-Org-Guid` (the
   patient's care unit). Optional `X-Operator-User-Role`, `X-Org-Guid`,
   `X-Request-Id`. `subject` must be `Patient/<guid>`.
 - POST always creates (an existing body id is 409; the dedup path is never
-  used). PUT versions only a row `record.pdhc` wrote, for the same patient,
+  used). PUT versions only a row a journal writer wrote (`record.pdhc` before
+  the move or `dashboard.pdhc`), for the same patient,
   with `If-Match` (428 without, 412 stale).
 - Stored: an `ingest_raw` row (`source_type record_fhir`, payload with the
   resource, `on_behalf_of_user_guid`, role, `patient_org_guid`) whose guid is
   on the resource row; an `audit_log` `record.write` (actor = the
   professional). Refusals after a valid key: `record.write.refused`.
-- The whole-system assertion gate (#857/#874) applies: record.pdhc is
-  permitted for no library.
+- The whole-system assertion gate (#857/#874) applies: no journal writer is
+  permitted for any library.
 
 Why a door of its own: a write entry in `KNOWN_FHIR_SERVICES` would grant
 POST/PUT/Bundle on every type with an organisation-blind blob, and a per-type
@@ -732,7 +742,8 @@ to read the body cross-origin and drive the real status/DB dots.
 | `CDR_READ_LOCKDOWN` | `false` on CDR 1, `true` on CDR 2–5 (#293) |
 | `GATEWAY_PDHC_SERVICE_KEY` / `TWOGATE_PDHC_SERVICE_KEY` / `SIM_PDHC_SERVICE_KEY` | Ingest service keys |
 | `DASHBOARD_PDHC_SERVICE_KEY` / `ANALYSE_PDHC_SERVICE_KEY` | Read/analyse service keys |
-| `RECORD_PDHC_SERVICE_KEY` | record.pdhc (#1054): FHIR reads (read-only) + `/api/v1/record` writes. **cdr1 only** (D1); empty admits nobody |
+| `RECORD_PDHC_SERVICE_KEY` | record.pdhc (#1054): FHIR reads (read-only, lab-report export). No longer a write key (#1064 step 6). **cdr1 only** (D1); empty admits nobody |
+| `DASHBOARD_JOURNAL_WRITE_KEY` | dashboard.pdhc (#1064): the only writer through `/api/v1/record` (§5.2c). **cdr1 only** (D1); empty admits nobody |
 | `PATIENTAPP_PDHC_SERVICE_KEY` | patientapp.pdhc's key for the one patient-status route (#1044, §5.2b). Clinical repository only; empty admits nobody |
 | `PLAN_BASE_URL` | plan.pdhc — canonicalisation + concept display |
 | `EPS_BASE_URL` / `EPS_API_KEY` | eps.pdhc (formerly ips.pdhc) — consent analysis-filter (#422) and the external-read summary; e.g. `https://eps.pdhc.se`. Read first (#1024) |

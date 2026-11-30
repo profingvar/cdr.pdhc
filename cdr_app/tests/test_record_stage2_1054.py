@@ -3,8 +3,10 @@
 1. every *_history table is append-only (ORM + DB trigger), incl. the new one;
 2. ClinicalImpression: table, history, read / vread / _history, search by
    patient and encounter; written ONLY through /api/v1/record;
-3. record.pdhc's narrow identity: reads /api/v1/fhir/* only, writes
-   Encounter + ClinicalImpression only, always on behalf of a professional;
+3. record.pdhc's narrow identity: reads /api/v1/fhir/* only. The journal's
+   door writes Encounter + ClinicalImpression only, always on behalf of a
+   professional — since #1064 step 6 its only writer is dashboard.pdhc
+   (JOURNAL below), and record writes nothing;
 4. Observation status from the source; a same-id report is a NEW VERSION.
 
 Grants are checked with `_service_key_outcome` inside a test_request_context
@@ -28,6 +30,9 @@ from tests.test_review_1044 import _isolate  # noqa: F401
 
 RECORD_KEY = "test-record-key-1054"
 RECORD = {"X-Source-Service": "record.pdhc", "X-Service-Key": RECORD_KEY}
+#: #1064 step 6: the door's only writer (the journal moved to dashboard.pdhc)
+JOURNAL_KEY = "test-dashboard-journal-write-1054"
+JOURNAL = {"X-Source-Service": "dashboard.pdhc", "X-Service-Key": JOURNAL_KEY}
 GATEWAY = {"X-Source-Service": "gateway.pdhc", "X-Service-Key": "test-gateway-key"}
 SIM = {"X-Source-Service": "sim.pdhc", "X-Service-Key": "test-sim-key"}
 DASH_KEY, ANALYSE_KEY = "test-dash-1054", "test-analyse-1054"
@@ -40,6 +45,7 @@ P = lambda: str(uuid.uuid4())   # noqa: E731 - a fresh synthetic patient guid
 @pytest.fixture(autouse=True)
 def _keys(app, monkeypatch):
     monkeypatch.setitem(app.config, "RECORD_PDHC_SERVICE_KEY", RECORD_KEY)
+    monkeypatch.setitem(app.config, "DASHBOARD_JOURNAL_WRITE_KEY", JOURNAL_KEY)
     monkeypatch.setitem(app.config, "DASHBOARD_PDHC_SERVICE_KEY", DASH_KEY)
     monkeypatch.setitem(app.config, "ANALYSE_PDHC_SERVICE_KEY", ANALYSE_KEY)
 
@@ -59,7 +65,8 @@ def _wipe_ci(app):
 
 
 def _rec(**extra):
-    h = dict(RECORD, **{"X-Operator-User-Guid": DOCTOR, "X-Patient-Org-Guid": UNIT,
+    """A write through the journal's door (dashboard.pdhc since #1064)."""
+    h = dict(JOURNAL, **{"X-Operator-User-Guid": DOCTOR, "X-Patient-Org-Guid": UNIT,
                         "X-Operator-User-Role": "doctor"})
     h.update(extra)
     return {k: v for k, v in h.items() if v is not None}
@@ -269,7 +276,16 @@ def test_record_is_confined_to_the_fhir_prefix(app, path):
 def test_an_unset_record_key_admits_nobody(app, monkeypatch, client):
     monkeypatch.setitem(app.config, "RECORD_PDHC_SERVICE_KEY", "")
     assert _outcome(app, "GET", "/api/v1/fhir/Encounter", RECORD) is False
+    monkeypatch.setitem(app.config, "DASHBOARD_JOURNAL_WRITE_KEY", "")
     r = client.post("/api/v1/record/fhir/Encounter", json=_enc(P()), headers=_rec())
+    assert r.status_code == 403
+    assert live_model("Encounter").query.count() == 0
+
+
+def test_records_own_key_no_longer_opens_the_door(client):
+    """#1064 step 6: record.pdhc reads, and writes nothing anywhere."""
+    r = client.post("/api/v1/record/fhir/Encounter", json=_enc(P()),
+                    headers=dict(_rec(), **RECORD))
     assert r.status_code == 403
     assert live_model("Encounter").query.count() == 0
 
@@ -294,7 +310,7 @@ def test_another_writer_key_does_not_open_the_record_door(client):
     r = client.post("/api/v1/record/fhir/Encounter", json=_enc(P()),
                     headers=dict(_rec(), **{"X-Service-Key": "wrong"}))
     assert r.status_code == 403
-    # record's own key presented under another service's name
+    # the writer's own key presented under another service's name
     r = client.post("/api/v1/record/fhir/Encounter", json=_enc(P()),
                     headers=dict(_rec(), **{"X-Source-Service": "gateway.pdhc"}))
     assert r.status_code == 403
@@ -338,11 +354,11 @@ def test_a_record_write_is_stored_audited_and_keeps_no_key(client):
     assert r.status_code == 201, r.get_json()
     gid = r.get_json()["id"]
     row = db.session.get(live_model("Encounter"), gid)
-    assert (row.source, row.patient_guid, row.patient_org_guid) == ("record.pdhc", pid, UNIT)
+    assert (row.source, row.patient_guid, row.patient_org_guid) == ("dashboard.pdhc", pid, UNIT)
     raw = db.session.get(IngestRaw, row.ingest_raw_guid)
     assert raw.payload_json["on_behalf_of_user_guid"] == DOCTOR
     assert raw.payload_json["on_behalf_role"] == "doctor"
-    assert RECORD_KEY not in str(raw.headers_json)
+    assert JOURNAL_KEY not in str(raw.headers_json)
     assert "X-Operator-User-Guid" in raw.headers_json            # control
     a = AuditLog.query.filter_by(event_type="record.write").one()
     assert a.actor_guid == DOCTOR and a.data_subject_guid == pid

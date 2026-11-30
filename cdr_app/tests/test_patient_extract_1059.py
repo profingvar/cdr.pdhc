@@ -24,11 +24,15 @@ RECORD_KEY = "test-record-key-1059"
 RECORD = {"X-Source-Service": "record.pdhc", "X-Service-Key": RECORD_KEY,
           "X-Operator-User-Guid": DOCTOR, "X-Patient-Org-Guid": UNIT_A,
           "X-Operator-User-Role": "doctor"}
+#: #1064 step 6: the journal's door has ONE writer, dashboard.pdhc
+JOURNAL_KEY = "test-dashboard-journal-write-1059"
+JOURNAL = dict(RECORD, **{"X-Source-Service": "dashboard.pdhc", "X-Service-Key": JOURNAL_KEY})
 
 
 @pytest.fixture(autouse=True)
 def _wipe(app, monkeypatch):
     monkeypatch.setitem(app.config, "RECORD_PDHC_SERVICE_KEY", RECORD_KEY)
+    monkeypatch.setitem(app.config, "DASHBOARD_JOURNAL_WRITE_KEY", JOURNAL_KEY)
 
     def wipe():
         with app.app_context():
@@ -63,8 +67,8 @@ def _obs_version(client, patient, oid, status, value):
 @pytest.fixture
 def patient(client):
     """A patient at UNIT_A with: a reviewed answer + its endorsement, a lab
-    value in two versions, an Encounter and a ClinicalImpression from record
-    (the latter in two versions), and a Patient row carrying a personnummer."""
+    value in two versions, an Encounter and a ClinicalImpression from the
+    journal (dashboard.pdhc since #1064; the latter in three versions), and a Patient row carrying a personnummer."""
     pid = str(uuid.uuid4())
     answer, _ = _ingest(client, patient=pid, unit=UNIT_A)
     r = client.post(f"/api/v1/reviews/{answer}/approve", headers=_bearer("doctor-a"),
@@ -73,7 +77,7 @@ def patient(client):
     lab = str(uuid.uuid4())
     _obs_version(client, pid, lab, "preliminary", 6.1)
     _obs_version(client, pid, lab, "final", 6.4)
-    enc = client.post("/api/v1/record/fhir/Encounter", headers=RECORD, json={
+    enc = client.post("/api/v1/record/fhir/Encounter", headers=JOURNAL, json={
         "resourceType": "Encounter", "status": "in-progress",
         "subject": {"reference": f"Patient/{pid}"},
         "period": {"start": "2026-11-24T09:00:00+00:00"}})
@@ -82,14 +86,14 @@ def patient(client):
           "subject": {"reference": f"Patient/{pid}"},
           "encounter": {"reference": f"Encounter/{enc.get_json()['id']}"},
           "effectiveDateTime": "2026-11-24T09:30:00+00:00", "summary": "Bedömning 1"}
-    cid = client.post("/api/v1/record/fhir/ClinicalImpression", headers=RECORD,
+    cid = client.post("/api/v1/record/fhir/ClinicalImpression", headers=JOURNAL,
                       json=ci).get_json()["id"]
     r = client.put(f"/api/v1/record/fhir/ClinicalImpression/{cid}",
-                   headers=dict(RECORD, **{"If-Match": 'W/"1"'}),
+                   headers=dict(JOURNAL, **{"If-Match": 'W/"1"'}),
                    json=dict(ci, summary="Bedömning 2"))
     assert r.status_code == 200, r.get_json()
     r = client.put(f"/api/v1/record/fhir/ClinicalImpression/{cid}",
-                   headers=dict(RECORD, **{"If-Match": 'W/"2"'}),
+                   headers=dict(JOURNAL, **{"If-Match": 'W/"2"'}),
                    json=dict(ci, summary="Bedömning 3"))
     assert r.status_code == 200, r.get_json()
     db.session.add(live_model("Patient")(
@@ -155,7 +159,7 @@ def test_every_version_oldest_first_with_both_times(client, patient):
     assert [v["fhir"]["summary"] for v in ci["versions"]] == [
         "Bedömning 1", "Bedömning 2", "Bedömning 3"]
     assert ci["versions"][0]["author"] == {"guid": DOCTOR, "name": None, "role": "doctor",
-                                           "service": "record.pdhc"}
+                                           "service": "dashboard.pdhc"}
     end = _section(b, "endorsements")["items"][0]
     assert end["versions"][0]["author"]["guid"] == BLOBS["doctor-a"]["user_guid"]
     assert patient["answer"] in {i["id"] for i in _section(b, "observations")["items"]}

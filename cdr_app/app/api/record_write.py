@@ -1,12 +1,15 @@
-"""#1054: record.pdhc's WRITE door -- Encounter and ClinicalImpression only.
+"""#1054: the journal's WRITE door -- Encounter and ClinicalImpression only.
 
     POST /api/v1/record/fhir/<Encounter|ClinicalImpression>          create
     PUT  /api/v1/record/fhir/<Encounter|ClinicalImpression>/<guid>   new version
 
-record.pdhc (the journal, plans/record_pdhc_plan.md s4.1) creates the
-vårdkontakt (Encounter) and the medical decision (ClinicalImpression) here.
-Everything else it needs it READS through /api/v1/fhir/*, where its entry in
-KNOWN_FHIR_SERVICES is read-only (#760 narrowing) and confined to that prefix.
+The journal creates the vårdkontakt (Encounter), the note and the medical
+decision (ClinicalImpression) here. It was record.pdhc's (#1054); since
+#1064 (cutover 2026-11-29, step 6 2026-11-30) the journal is dashboard.pdhc's
+and dashboard is the ONLY writer. The path keeps its name (B2). record.pdhc
+still READS through /api/v1/fhir/* for its lab-report export, where its entry
+in KNOWN_FHIR_SERVICES is read-only (#760 narrowing) and confined to that
+prefix; it no longer writes anything anywhere.
 
 WHY A DOOR OF ITS OWN and not a write entry in KNOWN_FHIR_SERVICES: that dict
 gates POST/PUT/Bundle for EVERY type, and the blob it mints is SU-equivalent
@@ -18,11 +21,11 @@ Here the whole surface is two verbs on two types, nothing else is routable
 
 Per request, all required:
   X-Source-Service + X-Service-Key, looked up PER WRITER in WRITERS (#1064):
-      record.pdhc    -> RECORD_PDHC_SERVICE_KEY
-      dashboard.pdhc -> DASHBOARD_JOURNAL_WRITE_KEY (the journal moved there)
-      An unset key admits that writer nobody (D1: set on cdr1 only). One
-      writer's key presented under the other's name is refused.
-  X-Operator-User-Guid  the professional record authenticated (a GUID)
+      dashboard.pdhc -> DASHBOARD_JOURNAL_WRITE_KEY (the journal's home)
+      record.pdhc left the map in #1064 step 6: its key is a READ key now.
+      An unset key admits that writer nobody (D1: set on cdr1 only). Any
+      other name, or a key presented under the wrong name, is refused.
+  X-Operator-User-Guid  the professional the journal authenticated (a GUID)
   X-Patient-Org-Guid    the patient's care unit (Rule 24 scopes on it)
 Optional: X-Operator-User-Role, X-Org-Guid (performer org), X-Request-Id.
 
@@ -32,7 +35,8 @@ Rules:
     (an icd11 Encounter with the same start, say).
   * PUT makes version n+1 of a row a JOURNAL writer wrote (any of
     JOURNAL_SOURCES, #1064: dashboard must be able to correct and cancel the
-    posts record wrote before the move), for the same patient, and requires If-Match (428 without it, 412 when stale). The
+    posts record wrote before the move, so record.pdhc stays in that set
+    although it no longer writes), for the same patient, and requires If-Match (428 without it, 412 when stale). The
     old version moves to *_history, which is append-only (history_guard).
   * Each accepted write keeps the request as it arrived in ingest_raw (so
     it is in the patient's access log, #1045) and an audit_log row
@@ -60,13 +64,15 @@ bp = Blueprint("record_write", __name__)
 #: writer's OWN key. A writer is admitted only with its own key under its own
 #: name; the stored source is the real caller, so the history says who wrote
 #: which version.
-WRITERS = {"record.pdhc": "RECORD_PDHC_SERVICE_KEY",
-           "dashboard.pdhc": "DASHBOARD_JOURNAL_WRITE_KEY"}
+#: #1064 step 6: record.pdhc is no longer a writer (the journal moved to
+#: dashboard.pdhc); RECORD_PDHC_SERVICE_KEY stays in config as record's READ
+#: key (KNOWN_FHIR_SERVICES, its lab-report export) and opens nothing here.
+WRITERS = {"dashboard.pdhc": "DASHBOARD_JOURNAL_WRITE_KEY"}
 #: Whose rows may be VERSIONED here. Kept separate from WRITERS on purpose:
-#: when record.pdhc stops writing (#1064 step 6) its old rows must still be
-#: correctable, so it stays in this set after it leaves WRITERS.
+#: record.pdhc stopped writing in #1064 step 6, but the posts it wrote before
+#: the move must still be correctable, so it stays in this set.
 JOURNAL_SOURCES = frozenset({"record.pdhc", "dashboard.pdhc"})
-#: The ONLY types record.pdhc may write (plan s4.1).
+#: The ONLY types the journal may write (plan s4.1).
 RECORD_WRITE_TYPES = frozenset({"Encounter", "ClinicalImpression"})
 
 def _outcome(code: str, text: str) -> dict:

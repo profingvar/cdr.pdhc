@@ -134,7 +134,8 @@ def _operation_outcome(severity: str, code: str, text: str) -> dict:
 # Single-resource write helpers
 # ---------------------------------------------------------------------------
 
-#: #1054: types written ONLY through /api/v1/record by record.pdhc. The
+#: #1054: types written ONLY through /api/v1/record (by the journal: record.pdhc
+#: until #1064, dashboard.pdhc since). The
 #: generic surface below is open to every write identity in
 #: KNOWN_FHIR_SERVICES (sim, gateway, icd11), none of which authors medical
 #: decisions; a decision written here would carry no acting professional.

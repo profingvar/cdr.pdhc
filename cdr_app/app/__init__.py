@@ -86,8 +86,9 @@ def create_app(config_override=None):
     # grant the whole FHIR surface. Empty admits nobody.
     app.config["PATIENTAPP_PDHC_SERVICE_KEY"] = os.environ.get("PATIENTAPP_PDHC_SERVICE_KEY", "")
     # #1054: record.pdhc. Reads /api/v1/fhir/* (read-only entry in
-    # KNOWN_FHIR_SERVICES) and writes Encounter + ClinicalImpression through
-    # /api/v1/record. cdr1 only (D1); empty admits nobody.
+    # KNOWN_FHIR_SERVICES) for its lab-report export. It wrote through
+    # /api/v1/record until #1064 step 6; that door no longer admits it.
+    # cdr1 only (D1); empty admits nobody.
     app.config["RECORD_PDHC_SERVICE_KEY"] = os.environ.get("RECORD_PDHC_SERVICE_KEY", "")
     # #1064: dashboard.pdhc's WRITE key for /api/v1/record (the journal moved
     # there). Its own key, not DASHBOARD_PDHC_SERVICE_KEY, so a leaked read key
@@ -179,8 +180,8 @@ def create_app(config_override=None):
     # CDR: each holds its own read log.
     from .api.access_log import bp as access_log_bp
     app.register_blueprint(access_log_bp, url_prefix="/api/v1")
-    # #1054: record.pdhc's write door. On every CDR; the key decides (D1:
-    # set on cdr1 only).
+    # #1054: the journal's write door (dashboard.pdhc since #1064). On every
+    # CDR; the key decides (D1: set on cdr1 only).
     from .api.record_write import bp as record_write_bp
     app.register_blueprint(record_write_bp, url_prefix="/api/v1/record")
     # #1059: everything this CDR holds about one patient, for record.pdhc's

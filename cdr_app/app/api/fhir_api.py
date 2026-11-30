@@ -71,8 +71,9 @@ def capability_statement():
             "resource": [
                 {
                     "type": rt,
-                    # #1054: ClinicalImpression is written only by
-                    # record.pdhc through /api/v1/record, never here.
+                    # #1054: ClinicalImpression is written only by the
+                    # journal (dashboard.pdhc since #1064) through
+                    # /api/v1/record, never here.
                     "interaction": [
                         {"code": "read"},
                         {"code": "vread"},
