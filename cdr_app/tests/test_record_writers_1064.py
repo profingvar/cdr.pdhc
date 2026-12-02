@@ -97,8 +97,10 @@ def _legacy_record_row(client, monkeypatch, pid):
 def test_writer_map_and_journal_sources():
     from app.api import record_write as rw
     # step 6: dashboard is the only writer; record keeps its rows correctable
-    assert rw.WRITERS == {"dashboard.pdhc": "DASHBOARD_JOURNAL_WRITE_KEY"}
-    assert rw.JOURNAL_SOURCES == {"record.pdhc", "dashboard.pdhc"}
+    assert rw.WRITERS == {"dashboard.pdhc": "DASHBOARD_JOURNAL_WRITE_KEY",
+                          "eps.pdhc": "EPS_RECORD_WRITE_KEY"}
+    assert rw.JOURNAL_SOURCES == {"record.pdhc", "dashboard.pdhc", "eps.pdhc"}
+    assert rw.WRITER_TYPES == {"eps.pdhc": {"AllergyIntolerance", "Flag"}}
     # the write key is a key of its own, never the read key
     assert "DASHBOARD_PDHC_SERVICE_KEY" not in rw.WRITERS.values()
 

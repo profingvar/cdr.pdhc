@@ -90,3 +90,41 @@ def test_a_stale_version_is_refused(client):
     r = client.put(f"/api/v1/record/fhir/Flag/{rid}", json=_flag(pid),
                    headers=_h(DASH, **{"If-Match": 'W/"1"'}))
     assert r.status_code == 412
+
+
+# ── eps.pdhc as a writer of alert information ONLY (operator 2026-12-02) ──
+
+EPS_KEY = "test-eps-record-write"
+EPS = {"X-Source-Service": "eps.pdhc", "X-Service-Key": EPS_KEY}
+
+
+@pytest.fixture
+def eps_key(app, monkeypatch):
+    monkeypatch.setitem(app.config, "EPS_RECORD_WRITE_KEY", EPS_KEY)
+
+
+def test_eps_writes_alert_information_with_its_own_key(client, eps_key):
+    pid = P()
+    r = client.post("/api/v1/record/fhir/Flag", json=_flag(pid), headers=_h(EPS))
+    assert r.status_code == 201, r.get_json()
+    assert db.session.get(live_model("Flag"), r.get_json()["id"]).source == "eps.pdhc"
+    # and may version an alert the journal (dashboard) wrote, and vice versa
+    rid = client.post("/api/v1/record/fhir/AllergyIntolerance", json=_allergy(pid),
+                      headers=_h(DASH)).get_json()["id"]
+    r2 = client.put(f"/api/v1/record/fhir/AllergyIntolerance/{rid}",
+                    json=_allergy(pid, "inactive"), headers=_h(EPS, **{"If-Match": 'W/"1"'}))
+    assert r2.status_code == 200, r2.get_json()
+
+
+def test_eps_never_writes_a_journal_post(client, eps_key):
+    enc = {"resourceType": "Encounter", "status": "in-progress",
+           "subject": {"reference": f"Patient/{P()}"},
+           "period": {"start": "2026-12-02T09:00:00+00:00"}}
+    r = client.post("/api/v1/record/fhir/Encounter", json=enc, headers=_h(EPS))
+    assert r.status_code == 403
+    assert live_model("Encounter").query.count() == 0
+
+
+def test_eps_unset_key_admits_nobody(client):
+    r = client.post("/api/v1/record/fhir/Flag", json=_flag(P()), headers=_h(EPS))
+    assert r.status_code == 403

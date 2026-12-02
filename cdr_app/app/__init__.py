@@ -97,6 +97,9 @@ def create_app(config_override=None):
     # there). Its own key, not DASHBOARD_PDHC_SERVICE_KEY, so a leaked read key
     # can never write. Empty = the door admits dashboard nobody (D1: cdr1 only).
     app.config["DASHBOARD_JOURNAL_WRITE_KEY"] = os.environ.get("DASHBOARD_JOURNAL_WRITE_KEY", "")
+    # Operator 2026-12-02: eps.pdhc's "Ändra patientsammanfattning" writes
+    # alert information here (AllergyIntolerance/Flag only, WRITER_TYPES).
+    app.config["EPS_RECORD_WRITE_KEY"] = os.environ.get("EPS_RECORD_WRITE_KEY", "")
 
     # Read-side lockdown (#293). When true, only X-Source-Service:
     # dashboard.pdhc is permitted on read endpoints. Ingest paths are

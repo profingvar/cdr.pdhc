@@ -68,11 +68,17 @@ bp = Blueprint("record_write", __name__)
 #: #1064 step 6: record.pdhc is no longer a writer (the journal moved to
 #: dashboard.pdhc); RECORD_PDHC_SERVICE_KEY stays in config as record's READ
 #: key (KNOWN_FHIR_SERVICES, its lab-report export) and opens nothing here.
-WRITERS = {"dashboard.pdhc": "DASHBOARD_JOURNAL_WRITE_KEY"}
+WRITERS = {"dashboard.pdhc": "DASHBOARD_JOURNAL_WRITE_KEY",
+           # Operator 2026-12-02: eps's edit page for the patient summary.
+           # Its OWN key, and only alert information (WRITER_TYPES).
+           "eps.pdhc": "EPS_RECORD_WRITE_KEY"}
+#: A writer listed here may write ONLY these types (absent = all of
+#: RECORD_WRITE_TYPES). eps never writes an Encounter or a medical decision.
+WRITER_TYPES = {"eps.pdhc": frozenset({"AllergyIntolerance", "Flag"})}
 #: Whose rows may be VERSIONED here. Kept separate from WRITERS on purpose:
 #: record.pdhc stopped writing in #1064 step 6, but the posts it wrote before
 #: the move must still be correctable, so it stays in this set.
-JOURNAL_SOURCES = frozenset({"record.pdhc", "dashboard.pdhc"})
+JOURNAL_SOURCES = frozenset({"record.pdhc", "dashboard.pdhc", "eps.pdhc"})
 #: The ONLY types the journal may write (plan s4.1).
 RECORD_WRITE_TYPES = frozenset({"Encounter", "ClinicalImpression",
                                 # Operator 2026-12-02: alert information is
@@ -176,10 +182,11 @@ def _write(resource_type: str, guid: str | None):
     patient = _patient_of(fhir) if isinstance(fhir, dict) else None
     kw = dict(user=user, patient=patient, resource_type=resource_type, guid=guid)
 
-    if resource_type not in RECORD_WRITE_TYPES:
+    allowed = WRITER_TYPES.get(_writer(), RECORD_WRITE_TYPES) & RECORD_WRITE_TYPES
+    if resource_type not in allowed:
         return _refuse(403, "forbidden",
                        f"{_writer()} may write only "
-                       f"{', '.join(sorted(RECORD_WRITE_TYPES))}", **kw)
+                       f"{', '.join(sorted(allowed))}", **kw)
     if not user:
         return _refuse(422, "required", "X-Operator-User-Guid (the acting "
                        "professional, a GUID) is required on every write", **kw)
