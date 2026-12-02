@@ -80,6 +80,11 @@ from app.services.read_audit import record_read_audit
 PATIENT_ORG_TAG_SYSTEM = "urn:pdhc:patient-org-guid"
 PATIENT_ORG_TAG_SERVICES = frozenset({"record.pdhc"})
 
+#: #1070/#1044: a service that only ever sees CARE-recorded rows. eps derives
+#: the patient card from these Conditions, and a patient-generated row is never
+#: an EPS source, so the search drops rows with a data_origin for it.
+CARE_RECORDED_ONLY_SERVICES = frozenset({"eps.pdhc"})
+
 
 def _out(row, resource_type: str):
     """The FHIR body to serve for `row`: its stored raw_json, or for record's
@@ -310,6 +315,9 @@ def search(resource_type: str):
     Live = live_model(resource_type)
 
     q = _org_filter(db.session.query(Live), Live)
+    if (getattr(g, "source_service", None) in CARE_RECORDED_ONLY_SERVICES
+            and hasattr(Live, "data_origin")):
+        q = q.filter(Live.data_origin.is_(None))   # #1070/#1044
 
     # ----- chained search: patient.identifier=... ------------------------
     chained_pat_ident = request.args.get("patient.identifier") \

@@ -90,6 +90,9 @@ def create_app(config_override=None):
     # /api/v1/record until #1064 step 6; that door no longer admits it.
     # cdr1 only (D1); empty admits nobody.
     app.config["RECORD_PDHC_SERVICE_KEY"] = os.environ.get("RECORD_PDHC_SERVICE_KEY", "")
+    # #1070: eps.pdhc reads Conditions (read-only, Condition paths only). Set on
+    # cdr2 (D2: icd11's register); empty elsewhere admits nobody.
+    app.config["EPS_PDHC_SERVICE_KEY"] = os.environ.get("EPS_PDHC_SERVICE_KEY", "")
     # #1064: dashboard.pdhc's WRITE key for /api/v1/record (the journal moved
     # there). Its own key, not DASHBOARD_PDHC_SERVICE_KEY, so a leaked read key
     # can never write. Empty = the door admits dashboard nobody (D1: cdr1 only).

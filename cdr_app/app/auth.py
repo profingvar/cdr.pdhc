@@ -204,6 +204,14 @@ KNOWN_FHIR_SERVICES = {
     # from the /api/v1/record door's WRITERS. D1: cdr1 only, so cdr2/cdr3
     # leave the key unset and this entry admits nobody there.
     "record.pdhc":    "RECORD_PDHC_SERVICE_KEY",
+    # #1070 (operator 2026-12-02: the patient card is STATE). eps.pdhc derives
+    # its problem list from the Conditions recorded here (#984) and must see a
+    # new or changed one without a hand-run step. READ-ONLY, Condition search
+    # and the Condition change feed only (SERVICE_PATH_PREFIXES), and never a
+    # patient-generated row (fhir_read.CARE_RECORDED_ONLY_SERVICES, #1044).
+    # D2: icd11 writes to cdr2, so cdr2 sets the key; elsewhere it is unset
+    # and the entry admits nobody.
+    "eps.pdhc":       "EPS_PDHC_SERVICE_KEY",
 }
 
 #: #1054: a service whose service-key access is confined to these path
@@ -212,6 +220,8 @@ KNOWN_FHIR_SERVICES = {
 #: SU-equivalent blob. Services not listed keep their existing reach.
 SERVICE_PATH_PREFIXES: dict[str, tuple[str, ...]] = {
     "record.pdhc": ("/api/v1/fhir/",),
+    # #1070: the Condition search and the change feed, nothing else.
+    "eps.pdhc": ("/api/v1/fhir/Condition", "/api/v1/fhir/events"),
 }
 
 # #293 read-lockdown allow-list: under CDR_READ_LOCKDOWN only these
@@ -303,7 +313,7 @@ def _service_key_outcome(app):
 # writes had their own door, /api/v1/record); since #1064 step 6 it does not
 # write at all, and this narrowing keeps it that way here.
 READ_ONLY_SERVICE_SOURCES = frozenset({"analyse.pdhc", "dashboard.pdhc",
-                                       "record.pdhc"})
+                                       "record.pdhc", "eps.pdhc"})
 
 # #984: NO exemption from READ_ONLY_SERVICE_SOURCES for the read-audit events
 # endpoint. Only icd11.pdhc posts events (read_audit.EVENT_SERVICES); a
