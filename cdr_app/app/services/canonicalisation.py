@@ -138,6 +138,7 @@ _CODE_PATHS: dict[str, list[str]] = {
     "MedicationStatement": [MEDICATION],
     "MedicationRequest": [MEDICATION],
     "AllergyIntolerance": ["code"],
+    "Flag": ["code"],
     "Procedure": ["code"],
     # Encounter.class is the FHIR-structural coding (HL7 v3-ActCode —
     # ambulatory / inpatient / emergency); we don't canonicalise it.

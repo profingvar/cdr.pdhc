@@ -41,6 +41,7 @@ GUARDED = (
     "Patient", "Observation", "QuestionnaireResponse", "Condition",
     "MedicationStatement", "MedicationRequest", "AllergyIntolerance",
     "Procedure", "Encounter", "DiagnosticReport", "ClinicalImpression",
+    "Flag",   # operator 2026-12-02, migration c9299081d0e0
 )
 PG_FLAG = "cdr.allow_history_purge"
 SQLITE_FLAG_TABLE = "cdr_history_purge_flag"

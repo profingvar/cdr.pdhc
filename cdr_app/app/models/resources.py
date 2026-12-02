@@ -314,6 +314,22 @@ RESOURCES = [
         ],
     ),
     (
+        # Operator 2026-12-02: alert information (uppmärksamhetsinformation)
+        # has ONE writable home, here; eps and the cards derive from it. FHIR
+        # Flag = a medical alert (EPS section "alerts"). Written only through
+        # the journal's door (record_write.py), so every change is a version.
+        "Flag",
+        "flag",
+        [
+            db.Column("status", db.String(32), nullable=True),
+            db.Column("category", db.String(64), nullable=True),
+        ],
+        [
+            db.Column("status", db.String(32), nullable=True),
+            db.Column("category", db.String(64), nullable=True),
+        ],
+    ),
+    (
         "Procedure",
         "procedure",
         [

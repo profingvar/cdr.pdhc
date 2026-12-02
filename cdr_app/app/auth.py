@@ -221,7 +221,9 @@ KNOWN_FHIR_SERVICES = {
 SERVICE_PATH_PREFIXES: dict[str, tuple[str, ...]] = {
     "record.pdhc": ("/api/v1/fhir/",),
     # #1070: the Condition search and the change feed, nothing else.
-    "eps.pdhc": ("/api/v1/fhir/Condition", "/api/v1/fhir/events"),
+    "eps.pdhc": ("/api/v1/fhir/Condition", "/api/v1/fhir/events",
+                 # operator 2026-12-02: alert information, derived into EPS
+                 "/api/v1/fhir/AllergyIntolerance", "/api/v1/fhir/Flag"),
 }
 
 # #293 read-lockdown allow-list: under CDR_READ_LOCKDOWN only these

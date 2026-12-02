@@ -1,4 +1,5 @@
-"""#1054: the journal's WRITE door -- Encounter and ClinicalImpression only.
+"""#1054: the journal's WRITE door -- Encounter and ClinicalImpression, and
+since 2026-12-02 the alert information (AllergyIntolerance, Flag).
 
     POST /api/v1/record/fhir/<Encounter|ClinicalImpression>          create
     PUT  /api/v1/record/fhir/<Encounter|ClinicalImpression>/<guid>   new version
@@ -73,7 +74,12 @@ WRITERS = {"dashboard.pdhc": "DASHBOARD_JOURNAL_WRITE_KEY"}
 #: the move must still be correctable, so it stays in this set.
 JOURNAL_SOURCES = frozenset({"record.pdhc", "dashboard.pdhc"})
 #: The ONLY types the journal may write (plan s4.1).
-RECORD_WRITE_TYPES = frozenset({"Encounter", "ClinicalImpression"})
+RECORD_WRITE_TYPES = frozenset({"Encounter", "ClinicalImpression",
+                                # Operator 2026-12-02: alert information is
+                                # changed in ONE place, every change logged.
+                                # The journal (dashboard) writes it here; eps
+                                # and the cards derive from it.
+                                "AllergyIntolerance", "Flag"})
 
 def _outcome(code: str, text: str) -> dict:
     return {"resourceType": "OperationOutcome",

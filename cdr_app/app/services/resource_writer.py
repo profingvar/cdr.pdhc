@@ -225,6 +225,8 @@ def _extract_effective_at(fhir: dict, resource_type: str) -> datetime | None:
         candidates = [fhir.get("issued"), fhir.get("effectiveDateTime")]
     elif resource_type == "AllergyIntolerance":
         candidates = [fhir.get("recordedDate"), fhir.get("onsetDateTime")]
+    elif resource_type == "Flag":
+        candidates = [(fhir.get("period") or {}).get("start")]
     elif resource_type == "ClinicalImpression":
         # R5: effective[x] is the clinical time of the assessment; `date` is
         # when it was documented. Clinical time first.
@@ -313,6 +315,12 @@ def _extract_per_type_columns(fhir: dict, resource_type: str) -> dict:
         cs = fhir.get("clinicalStatus") or {}
         if cs.get("coding"):
             out["clinical_status"] = cs["coding"][0].get("code")
+    elif resource_type == "Flag":
+        out["status"] = fhir.get("status")
+        cats = fhir.get("category") or []
+        c0 = cats[0] if cats and isinstance(cats[0], dict) else {}
+        out["category"] = ((c0.get("coding") or [{}])[0].get("code") or c0.get("text") or None) \
+            if c0 else None
     elif resource_type == "Procedure":
         out["performed_at"] = _parse_datetime(procedure_occurrence_start(fhir))
         out["status"] = fhir.get("status")

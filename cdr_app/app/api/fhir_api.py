@@ -20,6 +20,7 @@ _RESOURCE_TYPES = [
     "MedicationStatement", "MedicationRequest", "AllergyIntolerance",
     "Procedure", "Encounter", "DiagnosticReport",
     "ClinicalImpression",   # #1054
+    "Flag",                 # operator 2026-12-02: medical alerts
 ]
 
 

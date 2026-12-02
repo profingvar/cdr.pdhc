@@ -98,7 +98,7 @@ def _ci(patient, encounter=None, **kw):
 
 def test_GUARDED_names_every_history_model_and_install_refuses_a_gap():
     assert set(GUARDED) == set(_HISTORY_MODELS) == {r[0] for r in RESOURCES}
-    assert "ClinicalImpression" in GUARDED and len(GUARDED) == 11
+    assert "ClinicalImpression" in GUARDED and len(GUARDED) == 12
     from app.models import history_guard
     with pytest.raises(RuntimeError, match="without the append-only guard"):
         history_guard.install({"Unlisted": object()})
@@ -158,6 +158,12 @@ def _migration():
     return mod
 
 
+#: Types that did not exist at e6f7a8b9c0d1 (the schema this migration starts
+#: from): ClinicalImpression is the one it creates; Flag came later
+#: (c9299081d0e0, operator 2026-12-02) and is not this migration's concern.
+LATER_TYPES = ("ClinicalImpression", "Flag")
+
+
 def test_migration_is_the_single_head_on_top_of_1049():
     from alembic.config import Config
     from alembic.script import ScriptDirectory
@@ -165,7 +171,9 @@ def test_migration_is_the_single_head_on_top_of_1049():
     cfg = Config()
     cfg.set_main_option("script_location",
                         str(Path(__file__).resolve().parents[1] / "migrations"))
-    assert ScriptDirectory.from_config(cfg).get_heads() == ["f7a8b9c0d1e2"]
+    script = ScriptDirectory.from_config(cfg)
+    (head,) = script.get_heads()
+    assert "f7a8b9c0d1e2" in {r.revision for r in script.walk_revisions("base", head)}
     mod = _migration()
     assert mod.down_revision == "e6f7a8b9c0d1" and len(mod.revision) <= 32
 
@@ -182,7 +190,7 @@ def test_migration_on_populated_tables_matches_the_models_and_reverses():
     md = sa.MetaData()
     tables = []
     for name, table, *_ in RESOURCES:
-        if name == "ClinicalImpression":
+        if name in LATER_TYPES:
             continue
         for M in (live_model(name), history_model(name)):
             tables.append(M.__table__.to_metadata(md))
@@ -190,7 +198,7 @@ def test_migration_on_populated_tables_matches_the_models_and_reverses():
         for t in tables:
             t.create(conn)
         for name, table, *_ in RESOURCES:
-            if name == "ClinicalImpression":
+            if name in LATER_TYPES:
                 continue
             h = f"{table}_history"
             conn.execute(sa.text(f"DROP TRIGGER IF EXISTS {h}_no_update"))
@@ -220,6 +228,8 @@ def test_migration_on_populated_tables_matches_the_models_and_reverses():
         trig = {r[0] for r in conn.execute(sa.text(
             "select name from sqlite_master where type='trigger'"))}
         for name, table, *_ in RESOURCES:
+            if name == "Flag":
+                continue
             h = f"{table}_history"
             assert "version_written_at" in {c["name"] for c in insp.get_columns(h)}
             assert {f"{h}_no_update", f"{h}_no_delete"} <= trig
@@ -604,3 +614,54 @@ def test_ingest_raw_never_keeps_the_callers_key(client):
     raw = db.session.get(IngestRaw, _obs(oid).ingest_raw_guid)
     assert "test-gateway-key" not in str(raw.headers_json)
     assert raw.headers_json.get("X-Source-Service") == "gateway.pdhc"     # control
+
+
+# ---------------------------------------------------------------------------
+# Operator 2026-12-02: alert information (Flag table + the journal's door)
+# ---------------------------------------------------------------------------
+
+def _flag_migration():
+    import importlib.util
+    from pathlib import Path
+    p = next((Path(__file__).resolve().parents[1] / "migrations" / "versions")
+             .glob("c9299081d0e0_*.py"))
+    spec = importlib.util.spec_from_file_location("m_flag", p)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def test_flag_migration_creates_the_model_tables_append_only_and_reverses():
+    from alembic.migration import MigrationContext
+    from alembic.operations import Operations
+    from sqlalchemy.pool import StaticPool
+    mod = _flag_migration()
+    assert mod.down_revision == "f7a8b9c0d1e2"
+    engine = sa.create_engine("sqlite://", poolclass=StaticPool)
+    with engine.connect() as conn:
+        ctx = MigrationContext.configure(conn)
+        with Operations.context(ctx):
+            mod.upgrade()
+            mod.upgrade()                                   # idempotent
+        conn.commit()
+        insp = sa.inspect(conn)
+        for M in (live_model("Flag"), history_model("Flag")):
+            assert {c["name"] for c in insp.get_columns(M.__tablename__)} == \
+                {c.name for c in M.__table__.columns}
+        conn.execute(sa.text("insert into flag_history (guid, version_id, raw_json, "
+                             "superseded_at) values ('f-1', 1, '{}', '2026-12-02')"))
+        with pytest.raises(sa.exc.DatabaseError, match="append-only"):
+            conn.execute(sa.text("DELETE FROM flag_history"))
+        conn.rollback()
+        with Operations.context(ctx):
+            mod.downgrade()
+        conn.commit()
+        assert "flag" not in sa.inspect(conn).get_table_names()
+
+
+def test_the_journal_door_takes_alert_information_and_eps_may_read_it():
+    from app.api.record_write import RECORD_WRITE_TYPES
+    from app.auth import SERVICE_PATH_PREFIXES
+    assert {"AllergyIntolerance", "Flag"} <= RECORD_WRITE_TYPES
+    assert {"/api/v1/fhir/AllergyIntolerance", "/api/v1/fhir/Flag"} <= \
+        set(SERVICE_PATH_PREFIXES["eps.pdhc"])
