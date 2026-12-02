@@ -9,6 +9,7 @@ under AUTH_MODE=off proves nothing.
 from __future__ import annotations
 
 import importlib.util
+import json
 import pathlib
 import uuid
 
@@ -1170,3 +1171,40 @@ def test_fhir_read_and_clinical_read_share_ONE_rule24_clause():
         own = [c for c in calls if isinstance(c.func, ast.Attribute) and c.func.attr == "in_"
                and getattr(c.func.value, "attr", None) == "patient_org_guid"]
         assert not own, fn_name
+
+
+# ── #1070 door 3: eps.pdhc reads the endorsement rows itself ─────────────
+
+EPS_KEY_1070 = "test-eps-endorsement-key-1070"
+EPS_1070 = {"X-Source-Service": "eps.pdhc", "X-Service-Key": EPS_KEY_1070}
+
+
+@pytest.fixture
+def eps_key_1070(app, monkeypatch):
+    monkeypatch.setitem(app.config, "EPS_PDHC_SERVICE_KEY", EPS_KEY_1070)
+
+
+def test_eps_reads_exactly_the_export_and_nothing_patient_generated(client, eps_key_1070):
+    patient = str(uuid.uuid4())
+    endorsed, _ = _ingest(client, patient=patient)
+    _ingest(client, patient=patient, link="medication.name", value="Alvedon")  # pending
+    end = client.post(f"/api/v1/reviews/{endorsed}/approve",
+                      headers=_bearer("doctor-a")).get_json()["endorsement_guid"]
+    r = client.get(f"/api/v1/reviews/eps-endorsements?patient={patient}", headers=EPS_1070)
+    assert r.status_code == 200, r.get_json()
+    body = r.get_json()
+    assert [x["guid"] for x in body["rows"]] == [end]
+    assert body["rows"][0]["data_origin"] is None
+    assert body["rows"] == json.loads(json.dumps(rv.export_endorsements(patient), default=str))
+    everyone = client.get("/api/v1/reviews/eps-endorsements", headers=EPS_1070).get_json()
+    assert end in [x["guid"] for x in everyone["rows"]]
+
+
+def test_the_eps_door_admits_only_eps_with_its_key(client, eps_key_1070, app, monkeypatch):
+    url = "/api/v1/reviews/eps-endorsements"
+    assert client.get(url).status_code == 401
+    assert client.get(url, headers=dict(EPS_1070, **{"X-Service-Key": "wrong"})).status_code == 401
+    assert client.get(url, headers={"X-Source-Service": "patientapp.pdhc",
+                                    "X-Service-Key": EPS_KEY_1070}).status_code == 401
+    monkeypatch.setitem(app.config, "EPS_PDHC_SERVICE_KEY", "")
+    assert client.get(url, headers=EPS_1070).status_code == 401

@@ -59,6 +59,15 @@ PATIENT_STATUS_SERVICES = {
     "patientapp.pdhc": "PATIENTAPP_PDHC_SERVICE_KEY",
 }
 
+#: Door 3 (#1070, operator 2026-12-02: the patient card is STATE): eps.pdhc
+#: reads the ENDORSEMENT rows (care's, data_origin NULL) so what care approved
+#: reaches the card without a hand-run export. Its own allowlist, read-only,
+#: this one GET; an unset key admits nobody. The key is the same value eps
+#: holds for its Condition reads (EPS_PDHC_SERVICE_KEY).
+EPS_ENDORSEMENT_SERVICES = {
+    "eps.pdhc": "EPS_PDHC_SERVICE_KEY",
+}
+
 _DEFAULT_LIMIT = 200
 _MAX_LIMIT = 1000
 
@@ -278,12 +287,12 @@ def reject(guid):
 # Door 2: the patient app (status only)
 # ---------------------------------------------------------------------------
 
-def _patient_status_service() -> str | None:
+def _patient_status_service(allow: dict | None = None) -> str | None:
     """The admitted service name, or None. Its own allowlist; an unset key
     admits nobody; constant-time compare."""
     source = request.headers.get("X-Source-Service", "").strip()
     key = request.headers.get("X-Service-Key", "").strip()
-    cfg = PATIENT_STATUS_SERVICES.get(source)
+    cfg = (PATIENT_STATUS_SERVICES if allow is None else allow).get(source)
     if not cfg or not key:
         return None
     expected = current_app.config.get(cfg, "") or ""
@@ -294,6 +303,26 @@ def _patient_status_service() -> str | None:
     if not hmac.compare_digest(key.encode(), expected.encode()):
         return None
     return source
+
+
+@bp.get("/eps-endorsements")
+def eps_endorsements():
+    """#1070 door 3: the endorsement rows eps.pdhc derives the card from.
+
+    Exactly `review.export_endorsements` (the rows the hand-run
+    `flask export-eps-endorsements` wrote to a file): endorsement rows only,
+    never a patient-generated original. `?patient=<guid>` narrows to one
+    patient; without it, every patient (eps's cron sweep).
+    """
+    service = _patient_status_service(EPS_ENDORSEMENT_SERVICES)
+    if service is None:
+        return _err(401, "invalid_service_credentials",
+                    "this route needs eps.pdhc's service key")
+    g.access_blob = {"user_type": "service", "service_source": service}
+    from app.services.review import export_endorsements
+    patient = (request.args.get("patient") or "").strip() or None
+    rows = export_endorsements(patient)
+    return jsonify({"rows": rows, "count": len(rows)})
 
 
 @bp.get("/by-patient/<patient_guid>")
