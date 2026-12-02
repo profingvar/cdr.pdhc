@@ -1,5 +1,14 @@
 """#1054: the journal's WRITE door -- Encounter and ClinicalImpression, and
-since 2026-12-02 the alert information (AllergyIntolerance, Flag).
+since 2026-12-02 the alert information (AllergyIntolerance, Flag) and the rest
+of the patient summary (MedicationStatement, Immunization, Procedure,
+DeviceUsage), which eps.pdhc's "Ändra" page writes.
+
+The author of a summary entry is the body's own author field
+(Flag.author, AllergyIntolerance.participant, MedicationStatement.
+informationSource, Immunization.performer / informationSource,
+Procedure.recorder, DeviceUsage.informationSource); it is stored as sent.
+The acting professional is X-Operator-User-Guid, kept in ingest_raw and in
+the audit row of every version.
 
     POST /api/v1/record/fhir/<Encounter|ClinicalImpression>          create
     PUT  /api/v1/record/fhir/<Encounter|ClinicalImpression>/<guid>   new version
@@ -70,11 +79,25 @@ bp = Blueprint("record_write", __name__)
 #: key (KNOWN_FHIR_SERVICES, its lab-report export) and opens nothing here.
 WRITERS = {"dashboard.pdhc": "DASHBOARD_JOURNAL_WRITE_KEY",
            # Operator 2026-12-02: eps's edit page for the patient summary.
-           # Its OWN key, and only alert information (WRITER_TYPES).
+           # Its OWN key, and only the summary's types (WRITER_TYPES).
            "eps.pdhc": "EPS_RECORD_WRITE_KEY"}
-#: A writer listed here may write ONLY these types (absent = all of
-#: RECORD_WRITE_TYPES). eps never writes an Encounter or a medical decision.
-WRITER_TYPES = {"eps.pdhc": frozenset({"AllergyIntolerance", "Flag"})}
+#: Operator 2026-12-02: the patient summary's sections, entered on eps's
+#: "Ändra" page and stored only here: Varningar (Flag), Allergier
+#: (AllergyIntolerance), Läkemedel (MedicationStatement), Vaccinationer
+#: (Immunization), Åtgärder (Procedure), Implantat och hjälpmedel
+#: (DeviceUsage, the R5 name).
+SUMMARY_TYPES = frozenset({"AllergyIntolerance", "Flag", "MedicationStatement",
+                           "Immunization", "Procedure", "DeviceUsage"})
+#: What each writer may write. EVERY writer is listed: a writer missing here
+#: is refused everything (no default), so widening RECORD_WRITE_TYPES can
+#: never silently widen a writer. eps never writes an Encounter or a medical
+#: decision; dashboard keeps exactly the set it had before the summary types
+#: were added (journal posts + alert information).
+WRITER_TYPES = {
+    "dashboard.pdhc": frozenset({"Encounter", "ClinicalImpression",
+                                 "AllergyIntolerance", "Flag"}),
+    "eps.pdhc": SUMMARY_TYPES,
+}
 #: Whose rows may be VERSIONED here. Kept separate from WRITERS on purpose:
 #: record.pdhc stopped writing in #1064 step 6, but the posts it wrote before
 #: the move must still be correctable, so it stays in this set.
@@ -85,7 +108,11 @@ RECORD_WRITE_TYPES = frozenset({"Encounter", "ClinicalImpression",
                                 # changed in ONE place, every change logged.
                                 # The journal (dashboard) writes it here; eps
                                 # and the cards derive from it.
-                                "AllergyIntolerance", "Flag"})
+                                "AllergyIntolerance", "Flag",
+                                # Operator 2026-12-02: the rest of the
+                                # patient summary (eps's "Ändra" page).
+                                "MedicationStatement", "Immunization",
+                                "Procedure", "DeviceUsage"})
 
 def _outcome(code: str, text: str) -> dict:
     return {"resourceType": "OperationOutcome",
@@ -156,10 +183,24 @@ def _refuse(status: int, code: str, text: str, *, user=None, patient=None,
 
 
 def _patient_of(fhir: dict) -> str | None:
-    ref = ((fhir.get("subject") or {}).get("reference") or "").strip()
-    if not ref.startswith("Patient/"):
+    """The patient the body is about, from `subject` or -- R5 Immunization,
+    DeviceUsage and AllergyIntolerance name it so -- `patient`.
+
+    Both present must agree; a body naming two patients is refused (None),
+    since the row would otherwise be scoped to one and say the other.
+    """
+    found = []
+    for field in ("subject", "patient"):
+        el = fhir.get(field)
+        if el is None:
+            continue
+        ref = ((el.get("reference") if isinstance(el, dict) else "") or "").strip()
+        if not ref.startswith("Patient/"):
+            return None
+        found.append(_guid(ref.split("/", 1)[1]))
+    if not found or None in found or len(set(found)) != 1:
         return None
-    return _guid(ref.split("/", 1)[1])
+    return found[0]
 
 
 @bp.post("/fhir/<resource_type>")
@@ -182,7 +223,7 @@ def _write(resource_type: str, guid: str | None):
     patient = _patient_of(fhir) if isinstance(fhir, dict) else None
     kw = dict(user=user, patient=patient, resource_type=resource_type, guid=guid)
 
-    allowed = WRITER_TYPES.get(_writer(), RECORD_WRITE_TYPES) & RECORD_WRITE_TYPES
+    allowed = WRITER_TYPES.get(_writer(), frozenset()) & RECORD_WRITE_TYPES
     if resource_type not in allowed:
         return _refuse(403, "forbidden",
                        f"{_writer()} may write only "
@@ -198,7 +239,8 @@ def _write(resource_type: str, guid: str | None):
     if fhir.get("resourceType") != resource_type:
         return _refuse(400, "structure", "resourceType does not match the URL", **kw)
     if not patient:
-        return _refuse(422, "required", "subject must reference Patient/<guid>", **kw)
+        return _refuse(422, "required", "subject (or patient) must reference "
+                       "one Patient/<guid>", **kw)
 
     Live = live_model(resource_type)
     if guid is None:                                     # POST: create only

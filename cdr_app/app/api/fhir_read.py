@@ -125,6 +125,7 @@ _RESOURCE_TYPES = [
     "Procedure", "Encounter", "DiagnosticReport",
     "ClinicalImpression",   # #1054
     "Flag",                 # operator 2026-12-02: medical alerts
+    "Immunization", "DeviceUsage",   # operator 2026-12-02: patient summary
 ]
 
 

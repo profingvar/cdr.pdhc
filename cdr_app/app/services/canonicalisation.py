@@ -139,6 +139,10 @@ _CODE_PATHS: dict[str, list[str]] = {
     "MedicationRequest": [MEDICATION],
     "AllergyIntolerance": ["code"],
     "Flag": ["code"],
+    # Operator 2026-12-02 (patient summary). A dotted spec is a nested path:
+    # R5 DeviceUsage.device is a CodeableReference, its concept the coding.
+    "Immunization": ["vaccineCode"],
+    "DeviceUsage": ["device.concept"],
     "Procedure": ["code"],
     # Encounter.class is the FHIR-structural coding (HL7 v3-ActCode —
     # ambulatory / inpatient / emergency); we don't canonicalise it.
@@ -180,7 +184,8 @@ class Canonicaliser:
         accepts: list[WholeSystemAccept] = []
 
         for spec in _CODE_PATHS[rt]:
-            keys = medication_path(rewritten) if spec == MEDICATION else (spec,)
+            keys = medication_path(rewritten) if spec == MEDICATION \
+                else tuple(spec.split("."))
             cc = get_path(rewritten, keys)
             if cc is None:
                 continue

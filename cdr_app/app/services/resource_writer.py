@@ -227,6 +227,14 @@ def _extract_effective_at(fhir: dict, resource_type: str) -> datetime | None:
         candidates = [fhir.get("recordedDate"), fhir.get("onsetDateTime")]
     elif resource_type == "Flag":
         candidates = [(fhir.get("period") or {}).get("start")]
+    elif resource_type == "Immunization":
+        # R5 occurrence[x] is dateTime | string; only the dateTime is a time.
+        candidates = [fhir.get("occurrenceDateTime"), fhir.get("recorded")]
+    elif resource_type == "DeviceUsage":
+        # R5 timing[x]: dateTime | Period | Timing. Then dateAsserted.
+        candidates = [fhir.get("timingDateTime"),
+                      (fhir.get("timingPeriod") or {}).get("start"),
+                      fhir.get("dateAsserted")]
     elif resource_type == "ClinicalImpression":
         # R5: effective[x] is the clinical time of the assessment; `date` is
         # when it was documented. Clinical time first.
@@ -321,6 +329,8 @@ def _extract_per_type_columns(fhir: dict, resource_type: str) -> dict:
         c0 = cats[0] if cats and isinstance(cats[0], dict) else {}
         out["category"] = ((c0.get("coding") or [{}])[0].get("code") or c0.get("text") or None) \
             if c0 else None
+    elif resource_type in ("Immunization", "DeviceUsage"):
+        out["status"] = fhir.get("status")
     elif resource_type == "Procedure":
         out["performed_at"] = _parse_datetime(procedure_occurrence_start(fhir))
         out["status"] = fhir.get("status")
@@ -503,9 +513,22 @@ def _primary_code_canonical(fhir: dict, resource_type: str) -> str | None:
     (e.g. resource type with no code paths), fall back to inspecting the
     body for a termbank-shaped coding."""
     candidates: list[dict] = []
-    for path in ("code", "valueCodeableConcept", "<medication>"):
-        cc = medication_concept(fhir) if path == "<medication>" else fhir.get(path)
-        if cc and cc.get("coding"):
+    # Operator 2026-12-02: the vaccine and the device are these types' code.
+    if resource_type == "Immunization":
+        paths = ("vaccineCode",)
+    elif resource_type == "DeviceUsage":
+        paths = ("<device>",)
+    else:
+        paths = ("code", "valueCodeableConcept", "<medication>")
+    for path in paths:
+        if path == "<medication>":
+            cc = medication_concept(fhir)
+        elif path == "<device>":
+            dev = fhir.get("device")
+            cc = dev.get("concept") if isinstance(dev, dict) else None
+        else:
+            cc = fhir.get(path)
+        if isinstance(cc, dict) and cc.get("coding"):
             candidates.append(cc["coding"][0])
             break
     for c in candidates:

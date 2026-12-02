@@ -89,6 +89,10 @@ def _legacy_record_row(client, monkeypatch, pid):
     with monkeypatch.context() as m:
         m.setattr(rw, "WRITERS", {"record.pdhc": "RECORD_PDHC_SERVICE_KEY",
                                   "dashboard.pdhc": "DASHBOARD_JOURNAL_WRITE_KEY"})
+        # 2026-12-02: WRITER_TYPES has no default any more (an unlisted
+        # writer may write nothing), so the old map names record's types too.
+        m.setitem(rw.WRITER_TYPES, "record.pdhc",
+                  frozenset({"Encounter", "ClinicalImpression"}))
         r = _post(client, RECORD, pid)
     assert r.status_code == 201, r.get_json()
     return r.get_json()["id"]
@@ -100,7 +104,14 @@ def test_writer_map_and_journal_sources():
     assert rw.WRITERS == {"dashboard.pdhc": "DASHBOARD_JOURNAL_WRITE_KEY",
                           "eps.pdhc": "EPS_RECORD_WRITE_KEY"}
     assert rw.JOURNAL_SOURCES == {"record.pdhc", "dashboard.pdhc", "eps.pdhc"}
-    assert rw.WRITER_TYPES == {"eps.pdhc": {"AllergyIntolerance", "Flag"}}
+    # operator 2026-12-02: eps writes the patient summary's six types;
+    # dashboard keeps exactly the set it had (journal posts + alert info)
+    assert rw.WRITER_TYPES == {
+        "dashboard.pdhc": {"Encounter", "ClinicalImpression",
+                           "AllergyIntolerance", "Flag"},
+        "eps.pdhc": {"AllergyIntolerance", "Flag", "MedicationStatement",
+                     "Immunization", "Procedure", "DeviceUsage"}}
+    assert set(rw.WRITER_TYPES) == set(rw.WRITERS)   # every writer is listed
     # the write key is a key of its own, never the read key
     assert "DASHBOARD_PDHC_SERVICE_KEY" not in rw.WRITERS.values()
 

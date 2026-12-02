@@ -909,3 +909,15 @@ omitted, patient_guid dropped). Whole cdr suite 395 passed. NOT deployed.
 - 2026-11-30 #1065: /Users/martiningvar/T7_sidewinder/cdr.pdhc/cdr_app/tests/test_record_vardplan_1065.py (NEW), /Users/martiningvar/T7_sidewinder/cdr.pdhc/progress.md, /Users/martiningvar/T7_sidewinder/cdr.pdhc/changed_files.md
 - 2026-12-02 #1072 patient-extract items carry data_origin + review_status: /Users/martiningvar/T7_sidewinder/cdr.pdhc/cdr_app/app/api/patient_extract.py, /Users/martiningvar/T7_sidewinder/cdr.pdhc/cdr_app/tests/test_patient_extract_origin_1072.py (NEW, 3), /Users/martiningvar/T7_sidewinder/plans/record_pdhc_extract_contract.md (additive rule), /Users/martiningvar/T7_sidewinder/cdr.pdhc/progress.md, /Users/martiningvar/T7_sidewinder/cdr.pdhc/changed_files.md
 - 2026-12-02 #1072 approve-batch (bulk vidimering): /Users/martiningvar/T7_sidewinder/cdr.pdhc/cdr_app/app/api/reviews.py, /Users/martiningvar/T7_sidewinder/cdr.pdhc/cdr_app/app/services/review.py, /Users/martiningvar/T7_sidewinder/cdr.pdhc/cdr_app/tests/test_review_batch_1072.py (NEW, 24), /Users/martiningvar/T7_sidewinder/cdr.pdhc/progress.md, /Users/martiningvar/T7_sidewinder/cdr.pdhc/changed_files.md
+
+## 2026-12-02 — patient summary in the CDR: Immunization + DeviceUsage tables; eps writes all six summary types
+- /Users/martiningvar/T7_sidewinder/cdr.pdhc/cdr_app/app/models/resources.py — Immunization, DeviceUsage (common columns + status)
+- /Users/martiningvar/T7_sidewinder/cdr.pdhc/cdr_app/app/models/history_guard.py — both in GUARDED
+- /Users/martiningvar/T7_sidewinder/cdr.pdhc/cdr_app/migrations/versions/3e8b1d6fa47c_summary_immunization_device_usage.py — NEW (down_revision c9299081d0e0)
+- /Users/martiningvar/T7_sidewinder/cdr.pdhc/cdr_app/app/services/resource_writer.py — effective_at (occurrenceDateTime; timingDateTime / timingPeriod.start / dateAsserted), status column, primary code (vaccineCode; device.concept)
+- /Users/martiningvar/T7_sidewinder/cdr.pdhc/cdr_app/app/services/canonicalisation.py — _CODE_PATHS for both; a dotted spec is a nested path (device.concept)
+- /Users/martiningvar/T7_sidewinder/cdr.pdhc/cdr_app/app/api/fhir_api.py, /Users/martiningvar/T7_sidewinder/cdr.pdhc/cdr_app/app/api/fhir_read.py — type lists
+- /Users/martiningvar/T7_sidewinder/cdr.pdhc/cdr_app/app/auth.py — eps.pdhc read prefixes: MedicationStatement, Immunization, Procedure, DeviceUsage
+- /Users/martiningvar/T7_sidewinder/cdr.pdhc/cdr_app/app/api/record_write.py — RECORD_WRITE_TYPES +4; SUMMARY_TYPES; WRITER_TYPES lists dashboard explicitly and has no default; _patient_of reads subject OR patient
+- /Users/martiningvar/T7_sidewinder/cdr.pdhc/cdr_app/tests/test_record_patient_summary.py — NEW (31)
+- /Users/martiningvar/T7_sidewinder/cdr.pdhc/cdr_app/tests/test_record_writers_1064.py, /Users/martiningvar/T7_sidewinder/cdr.pdhc/cdr_app/tests/test_record_stage2_1054.py — updated for the above

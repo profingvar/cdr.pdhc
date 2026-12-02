@@ -98,7 +98,7 @@ def _ci(patient, encounter=None, **kw):
 
 def test_GUARDED_names_every_history_model_and_install_refuses_a_gap():
     assert set(GUARDED) == set(_HISTORY_MODELS) == {r[0] for r in RESOURCES}
-    assert "ClinicalImpression" in GUARDED and len(GUARDED) == 12
+    assert "ClinicalImpression" in GUARDED and len(GUARDED) == 14
     from app.models import history_guard
     with pytest.raises(RuntimeError, match="without the append-only guard"):
         history_guard.install({"Unlisted": object()})
@@ -160,8 +160,9 @@ def _migration():
 
 #: Types that did not exist at e6f7a8b9c0d1 (the schema this migration starts
 #: from): ClinicalImpression is the one it creates; Flag came later
-#: (c9299081d0e0, operator 2026-12-02) and is not this migration's concern.
-LATER_TYPES = ("ClinicalImpression", "Flag")
+#: (c9299081d0e0, operator 2026-12-02) and is not this migration's concern;
+#: nor are Immunization and DeviceUsage (3e8b1d6fa47c, the same day).
+LATER_TYPES = ("ClinicalImpression", "Flag", "Immunization", "DeviceUsage")
 
 
 def test_migration_is_the_single_head_on_top_of_1049():
@@ -228,7 +229,7 @@ def test_migration_on_populated_tables_matches_the_models_and_reverses():
         trig = {r[0] for r in conn.execute(sa.text(
             "select name from sqlite_master where type='trigger'"))}
         for name, table, *_ in RESOURCES:
-            if name == "Flag":
+            if name in LATER_TYPES[1:]:     # created by later migrations
                 continue
             h = f"{table}_history"
             assert "version_written_at" in {c["name"] for c in insp.get_columns(h)}

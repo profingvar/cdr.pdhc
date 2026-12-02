@@ -223,7 +223,12 @@ SERVICE_PATH_PREFIXES: dict[str, tuple[str, ...]] = {
     # #1070: the Condition search and the change feed, nothing else.
     "eps.pdhc": ("/api/v1/fhir/Condition", "/api/v1/fhir/events",
                  # operator 2026-12-02: alert information, derived into EPS
-                 "/api/v1/fhir/AllergyIntolerance", "/api/v1/fhir/Flag"),
+                 "/api/v1/fhir/AllergyIntolerance", "/api/v1/fhir/Flag",
+                 # operator 2026-12-02: the rest of the patient summary that
+                 # eps's "Ändra" page writes (record_write.WRITER_TYPES)
+                 "/api/v1/fhir/MedicationStatement",
+                 "/api/v1/fhir/Immunization", "/api/v1/fhir/Procedure",
+                 "/api/v1/fhir/DeviceUsage"),
 }
 
 # #293 read-lockdown allow-list: under CDR_READ_LOCKDOWN only these

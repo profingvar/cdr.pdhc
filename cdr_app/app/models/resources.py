@@ -330,6 +330,33 @@ RESOURCES = [
         ],
     ),
     (
+        # Operator 2026-12-02: the patient summary's "Vaccinationer". Entered
+        # on eps's "Ändra" page, stored ONLY here, every change a version
+        # (migration 3e8b1d6fa47c). FHIR R5 Immunization: patient is
+        # `patient`, the time `occurrenceDateTime`, the vaccine `vaccineCode`.
+        "Immunization",
+        "immunization",
+        [
+            db.Column("status", db.String(32), nullable=True),
+        ],
+        [
+            db.Column("status", db.String(32), nullable=True),
+        ],
+    ),
+    (
+        # Operator 2026-12-02: "Implantat och hjälpmedel". The R5 name is
+        # DeviceUsage (R4's DeviceUseStatement was renamed). Patient is
+        # `patient`, the time `timing[x]`, the device `device.concept`.
+        "DeviceUsage",
+        "device_usage",
+        [
+            db.Column("status", db.String(32), nullable=True),
+        ],
+        [
+            db.Column("status", db.String(32), nullable=True),
+        ],
+    ),
+    (
         "Procedure",
         "procedure",
         [
