@@ -27,7 +27,9 @@ imported rather than copied so the two cannot drift:
 WHAT IS IN IT: every per-type row of the patient, LIVE and HISTORY, so ALL
 versions, oldest first. The Patient row (demographics, the personnummer as
 an identifier) is deliberately left out: personnummer appears only in eps's
-identity section (contract). No truncation: `complete` is always true here,
+identity section (contract). Each item also states `data_origin` and
+`review_status` (#1072, additive), so record.pdhc can keep a patient's
+originals out of the journal part. No truncation: `complete` is always true here,
 because nothing is cut.
 """
 from __future__ import annotations
@@ -269,6 +271,15 @@ def _items(rtype: str, patient: str) -> list[dict]:
             # NULL when only history remains: no current version exists.
             "current_status": _status_of(live) if live is not None else None,
             "endorsement": bool(getattr(anchor, "endorses_guid", None)),
+            # #1072: who produced the data and where care's review of it
+            # stands, from the CURRENT row (the anchor). data_origin
+            # 'patient_generated' = an ORIGINAL the patient sent (never
+            # journal data on its own); NULL = care's data, an endorsement
+            # row included. review_status pending | endorsed | rejected |
+            # superseded (#1049), NULL = not subject to review. record.pdhc
+            # keeps originals out of the journal part on these two fields.
+            "data_origin": getattr(anchor, "data_origin", None),
+            "review_status": getattr(anchor, "review_status", None),
             "versions": versions,
         })
     return out

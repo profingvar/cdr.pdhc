@@ -9,6 +9,7 @@ TWO DOORS, and neither opens the other's routes:
   the professional's   GET  /api/v1/reviews
                        POST /api/v1/reviews/<guid>/approve
                        POST /api/v1/reviews/<guid>/reject
+                       POST /api/v1/reviews/approve-batch   (#1072)
       `Authorization: Bearer <sso token>`, validated with sso.pdhc on every
       request (never cached). The dashboard forwards the OPERATOR'S OWN
       bearer, so the person deciding is the person sso authenticated. A
@@ -141,6 +142,9 @@ def _item(row, endorsements: dict, groups: dict) -> dict:
         "code": row.code_canonical,
         "value": value,
         "unit": unit,
+        # #1072: the answer in words (a coded answer's display, Ja/Nej,
+        # value + unit), so a task answer with no EPS section reads plainly.
+        "display": rv.summary_of(raw),
         "recorded_at": _iso(row.effective_at),
         "submitted_at": _iso(row.received_at),
         "data_origin": row.data_origin,
@@ -281,6 +285,92 @@ def reject(guid):
     except rv.AlreadyDecided:
         return _err(409, "already_decided", "this answer is already decided")
     return jsonify(guid=guid, review_status=rv.REJECTED), 200
+
+
+@bp.post("/approve-batch")
+def approve_batch():
+    """#1072 bulk vidimering: approve several v1 originals at once, unamended.
+
+    Body `{"guids": [...], "note"?}`. The same door as `/<guid>/approve`
+    (the operator's bearer; no service key is looked at). ALL OR NOTHING:
+    every guid must be a pending v1 original (not a card row) that THIS
+    caller may decide (doctor/nurse at the row's patient_org_guid). If any is
+    not, nothing is written and every refused guid is listed:
+
+        403 {"error": "batch_refused", "refused": [{"guid", "reason"}]}
+            when any guid is outside the caller's scope or does not exist
+            (reason `forbidden`, the same flat answer for both, and each is
+            audited `review.denied` as the single-row path does);
+        409 {"error": "batch_refused", "refused": [...]} when every refusal
+            is `card_row` or `already_decided` (told only inside the scope).
+
+    Success: 200 {"approved": [{"guid", "endorsement_guid"}], "batch_id"},
+    each original audited `review.approved` with the shared `batch_id`.
+    Duplicates are collapsed; more than MAX_BATCH guids (as sent) is a 400.
+    """
+    import uuid as _uuid
+
+    blob, refused = _professional()
+    if refused:
+        return refused
+    body = request.get_json(silent=True)
+    guids = body.get("guids") if isinstance(body, dict) else None
+    if (not isinstance(guids, list) or not guids
+            or not all(isinstance(x, str) and x.strip() for x in guids)):
+        return _err(400, "invalid_guids",
+                    "send guids as a non-empty list of review item guids")
+    if len(guids) > rv.MAX_BATCH:
+        return _err(400, "too_many",
+                    f"at most {rv.MAX_BATCH} guids per batch", limit=rv.MAX_BATCH)
+    guids = list(dict.fromkeys(x.strip() for x in guids))
+    note = body.get("note")
+    if note is not None and (not isinstance(note, str)
+                             or len(note) > rv.MAX_REASON):
+        return _err(422, "validation", "note must be text of at most "
+                                       f"{rv.MAX_REASON} characters", code="wrong_type")
+    batch_id = str(_uuid.uuid4())
+    actor = _actor(blob)
+
+    Obs = live_model("Observation")
+    by_guid = {r.guid: r for r in Obs.query.filter(
+        Obs.guid.in_(guids), Obs.review_status.isnot(None)).all()}
+    decidable, refusals, denied = [], [], []
+    for guid in guids:
+        row = by_guid.get(guid)
+        unit = rv.may_decide(blob, row.patient_org_guid) if row is not None else None
+        if unit is None:
+            # Scope BEFORE state, and flat: a missing guid and one outside
+            # the caller's units are the same refusal.
+            refusals.append({"guid": guid, "reason": "forbidden"})
+            denied.append((guid, "not_found" if row is None else "not_affiliated"))
+        elif row.card_version is not None:
+            refusals.append({"guid": guid, "reason": "card_row"})
+        elif row.review_status != rv.PENDING:
+            refusals.append({"guid": guid, "reason": "already_decided"})
+        else:
+            decidable.append((row, unit))
+    if refusals:
+        db.session.rollback()
+        for guid, why in denied:
+            logger.warning("review approve-batch refused: user %s on %s (%s)",
+                           blob.get("user_guid"), guid, why)
+            rv.audit_denied(actor=actor, guid=guid, action="approve",
+                            why=why, batch_id=batch_id)
+        return _err(403 if denied else 409, "batch_refused",
+                    "nothing was approved; every guid must be a pending "
+                    "answer you may decide", refused=refusals)
+    try:
+        approved = rv.approve_batch(decidable, actor=actor, batch_id=batch_id,
+                                    note=(note or "").strip() or None)
+    except rv.AlreadyDecided as exc:
+        # A concurrent decision between the check and the flip: rolled back.
+        return _err(409, "batch_refused", "nothing was approved; an answer "
+                    "was decided by someone else meanwhile",
+                    refused=[{"guid": str(exc.args[0]) if exc.args else None,
+                              "reason": "already_decided"}])
+    return jsonify(approved=[{"guid": o, "endorsement_guid": e}
+                             for o, e in approved],
+                   batch_id=batch_id, review_status=rv.ENDORSED), 200
 
 
 # ---------------------------------------------------------------------------

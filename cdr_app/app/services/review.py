@@ -545,17 +545,61 @@ def approve(original, *, actor: dict, unit: dict, value=None,
     try:
         guid = _endorse(original, base, amended, actor=actor, unit=unit,
                         note=note, at=at)
-        _audit("review.approved", actor=actor,
-               patient_guid=original.patient_guid,
-               snapshot={"original_guid": original.guid,
-                         "endorsement_guid": guid, "amended": amended,
-                         "care_unit_guid": unit["care_unit_guid"],
-                         "role": unit.get("role"), "has_note": bool(note)})
+        _audit_approved(original, guid, amended, actor=actor, unit=unit,
+                        note=note)
         db.session.commit()
     except BaseException:
         db.session.rollback()
         raise
     return guid, amended
+
+
+def _audit_approved(original, endorsement_guid: str, amended: bool, *,
+                    actor: dict, unit: dict, note: str | None,
+                    batch_id: str | None = None) -> None:
+    """The `review.approved` row of ONE original, single or in a batch."""
+    snapshot = {"original_guid": original.guid,
+                "endorsement_guid": endorsement_guid, "amended": amended,
+                "care_unit_guid": unit["care_unit_guid"],
+                "role": unit.get("role"), "has_note": bool(note)}
+    if batch_id:
+        snapshot["batch_id"] = batch_id
+    _audit("review.approved", actor=actor, patient_guid=original.patient_guid,
+           snapshot=snapshot)
+
+
+#: #1072: the most originals one bulk approval may name.
+MAX_BATCH = 200
+
+
+def approve_batch(decidable: list, *, actor: dict, note: str | None = None,
+                  batch_id: str) -> list[tuple[str, str]]:
+    """#1072 bulk vidimering: endorse every (original, unit) pair, unamended.
+    -> [(original guid, endorsement guid)] in the given order.
+
+    ALL OR NOTHING: one transaction for every flip, every endorsement row and
+    one `review.approved` audit row PER original, all carrying `batch_id`. If
+    any original is no longer pending (a concurrent decision), the conditional
+    UPDATE in `_flip` raises AlreadyDecided (its argument is that guid) and
+    nothing at all is written. The caller has already established, per row,
+    that `actor` may decide for that row's `unit`, that the row is pending and
+    that it is not a card row (a card version is decided as a whole).
+    """
+    prepared = [(row, unit) + _prepare(row, None) for row, unit in decidable]
+    at = _now()
+    out = []
+    try:
+        for row, unit, base, amended in prepared:
+            guid = _endorse(row, base, amended, actor=actor, unit=unit,
+                            note=note, at=at)
+            _audit_approved(row, guid, amended, actor=actor, unit=unit,
+                            note=note, batch_id=batch_id)
+            out.append((row.guid, guid))
+        db.session.commit()
+    except BaseException:
+        db.session.rollback()
+        raise
+    return out
 
 
 def _endorse(original, base: dict, amended: bool, *, actor: dict, unit: dict,
@@ -824,13 +868,18 @@ def endorsed_card(patient_guid: str, section: str):
             "originals": originals, "endorsements": endorsements}
 
 
-def audit_denied(*, actor: dict, guid: str, action: str, why: str) -> None:
+def audit_denied(*, actor: dict, guid: str, action: str, why: str,
+                 batch_id: str | None = None) -> None:
     """A refused decision is recorded too. Best-effort and in its own
     transaction: it carries no patient and no row content, because the
-    caller was not entitled to learn either."""
+    caller was not entitled to learn either. `batch_id` (#1072) ties the
+    refusals of one bulk approval together."""
+    snapshot = {"target_guid": guid, "action": action, "why": why}
+    if batch_id:
+        snapshot["batch_id"] = batch_id
     try:
         _audit("review.denied", actor=actor, patient_guid=None,
-               snapshot={"target_guid": guid, "action": action, "why": why})
+               snapshot=snapshot)
         db.session.commit()
     except Exception:   # noqa: BLE001 - a failed audit must not turn 403 into 500
         db.session.rollback()
