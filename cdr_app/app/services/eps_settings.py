@@ -17,15 +17,16 @@ from __future__ import annotations
 
 import os
 
-#: The settings this service reads, by suffix. EPS_<suffix> wins over IPS_<suffix>.
+#: The settings this service reads, by suffix. Only EPS_<suffix> (#1028).
 SUFFIXES = ("BASE_URL", "API_KEY")
 
 
 def eps_env(suffix: str) -> str:
-    """``EPS_<suffix>`` if non-empty, else ``IPS_<suffix>``, else ``""``."""
+    """``EPS_<suffix>``, else ``""``. The deprecated ``IPS_<suffix>`` fallback
+    was removed in phase 4 (#1028): an IPS_* variable is never read."""
     if suffix not in SUFFIXES:
         raise KeyError(f"not an EPS setting: {suffix!r}")
-    return os.environ.get(f"EPS_{suffix}", "") or os.environ.get(f"IPS_{suffix}", "")
+    return os.environ.get(f"EPS_{suffix}", "")
 
 
 def eps_setting(suffix: str, config=None) -> str:

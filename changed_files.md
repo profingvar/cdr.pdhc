@@ -921,3 +921,5 @@ omitted, patient_guid dropped). Whole cdr suite 395 passed. NOT deployed.
 - /Users/martiningvar/T7_sidewinder/cdr.pdhc/cdr_app/app/api/record_write.py — RECORD_WRITE_TYPES +4; SUMMARY_TYPES; WRITER_TYPES lists dashboard explicitly and has no default; _patient_of reads subject OR patient
 - /Users/martiningvar/T7_sidewinder/cdr.pdhc/cdr_app/tests/test_record_patient_summary.py — NEW (31)
 - /Users/martiningvar/T7_sidewinder/cdr.pdhc/cdr_app/tests/test_record_writers_1064.py, /Users/martiningvar/T7_sidewinder/cdr.pdhc/cdr_app/tests/test_record_stage2_1054.py — updated for the above
+
+- 2026-12-04 #1028 (phase 4 of #1015): EPS_* only - the IPS_* environment fallback is removed; fallback tests flipped to "never read"; .env.example note

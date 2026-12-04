@@ -30,17 +30,19 @@ def test_new_name_wins(env, suffix):
     assert eps_env(suffix) == "new"
 
 
+# Phase 4 (#1028, 2026-12-04): the IPS_* fallback is REMOVED. Each test that
+# proved the old name still worked now proves the old name is never read.
 @pytest.mark.parametrize("suffix", ["BASE_URL", "API_KEY"])
-def test_old_name_still_works(env, suffix):
+def test_old_name_is_never_read(env, suffix):
     env.setenv(f"IPS_{suffix}", "old")
-    assert eps_env(suffix) == "old"
+    assert eps_env(suffix) == ""
 
 
 @pytest.mark.parametrize("suffix", ["BASE_URL", "API_KEY"])
-def test_an_empty_new_name_falls_back_to_the_old(env, suffix):
+def test_an_empty_new_name_does_not_fall_back(env, suffix):
     env.setenv(f"EPS_{suffix}", "")
     env.setenv(f"IPS_{suffix}", "old")
-    assert eps_env(suffix) == "old"
+    assert eps_env(suffix) == ""
 
 
 @pytest.mark.parametrize("suffix", ["BASE_URL", "API_KEY"])
@@ -59,11 +61,11 @@ def test_app_config_takes_the_new_name_at_startup(env):
     assert app.config["IPS_BASE_URL"] == "https://eps.example"
 
 
-def test_app_config_still_takes_the_old_name_alone(env):
+def test_app_config_never_takes_the_old_name(env):
     env.setenv("IPS_BASE_URL", "https://ips.example")
     app = create_app({"TESTING": True, "SQLALCHEMY_DATABASE_URI": "sqlite:///:memory:",
                       "AUTH_MODE": "off"})
-    assert app.config["IPS_BASE_URL"] == "https://ips.example"
+    assert app.config["IPS_BASE_URL"] != "https://ips.example"
 
 
 def test_app_config_both_unset_is_empty(env):
@@ -108,12 +110,11 @@ def test_consent_call_uses_the_eps_names_over_the_ips_names(app, env):
     assert seen["headers"]["Authorization"] == "ApiKey k-new"
 
 
-def test_consent_call_still_works_on_the_ips_names_alone(app, env):
+def test_consent_call_on_the_ips_names_alone_refuses_by_name(app, env):
     env.setenv("IPS_BASE_URL", "https://ips.example")
     env.setenv("IPS_API_KEY", "k-old")
-    seen = _consent_call(app)
-    assert seen["url"] == "https://ips.example/api/v1/patients/analysis-filter"
-    assert seen["headers"]["Authorization"] == "ApiKey k-old"
+    with pytest.raises(Exception, match="EPS_BASE_URL"):
+        _consent_call(app)
 
 
 def test_consent_call_with_nothing_set_refuses_by_name(app, env):
