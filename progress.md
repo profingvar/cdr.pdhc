@@ -2343,3 +2343,9 @@ Operator 2026-12-02: the patient summary's entries (Varningar=Flag, Allergier=Al
 - Controls (mutated, run, restored): `_patient_of` subject-only -> 8 fail; WRITER_TYPES default-to-all without a dashboard entry -> 5 fail; eps lacking Immunization/DeviceUsage -> 9 fail; no vaccine/device branch in `_primary_code_canonical` -> 1 fail; canonicaliser not splitting dotted specs -> 1 fail; types missing from fhir_read -> 2 fail; author fields stripped before the write -> 6 fail; DeviceUsage time not extracted -> 3 fail.
 - Not done: `patient_extract.py` SECTIONS/EXTRACT_TYPES do not include Flag, Immunization or DeviceUsage (record.pdhc's extract contract would have to change with it).
 - Deploy: cdr1/2/3 (one codebase), with `flask db upgrade` (3e8b1d6fa47c after c9299081d0e0). eps.pdhc's writes need EPS_RECORD_WRITE_KEY on cdr1 only (unchanged).
+
+## #1093 inkrement 1a (2026-12-11) — cdr: care_plan_guid från basedOn
+DEPLOYED cdr1/2/3 (kirurgisk docker cp + build-context + restart; tagg pre1093 rollback; health 200 alla tre).
+_extract_per_type_columns sätter nu care_plan_guid för Encounter och ClinicalImpression ur basedOn: CarePlan/<guid>.
+Additivt/bakåtkompatibelt (NULL när ingen plan). Kod-only, ingen migration (kolumnen fanns). Full cdr-svit 1053 gröna;
+bind-testet faller mot ogjord fix. EJ committad/pushad än. NÄSTA: dashboard skickar basedOn + planval i vårdkontaktsformulären.

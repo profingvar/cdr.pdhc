@@ -923,3 +923,7 @@ omitted, patient_guid dropped). Whole cdr suite 395 passed. NOT deployed.
 - /Users/martiningvar/T7_sidewinder/cdr.pdhc/cdr_app/tests/test_record_writers_1064.py, /Users/martiningvar/T7_sidewinder/cdr.pdhc/cdr_app/tests/test_record_stage2_1054.py — updated for the above
 
 - 2026-12-04 #1028 (phase 4 of #1015): EPS_* only - the IPS_* environment fallback is removed; fallback tests flipped to "never read"; .env.example note
+
+# #1093 (2026-12-11): bind vårdkontakt/beslut till vårdplan (care_plan_guid från basedOn)
+cdr_app/app/services/resource_writer.py              # _careplan_guid_from + care_plan_guid i Encounter/ClinicalImpression
+cdr_app/tests/test_record_writers_1064.py            # +2 test (bind från basedOn, kontroll utan)

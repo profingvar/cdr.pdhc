@@ -282,3 +282,26 @@ def test_generic_fhir_refusal_text_names_the_door_not_one_writer(client, fake_ca
     assert r.status_code == 403
     text = r.get_json()["issue"][0]["details"]["text"]
     assert "only through /api/v1/record" in text and "record.pdhc" not in text
+
+
+# --- #1093: bind the vårdkontakt (and decision) to the patient's vårdplan ---
+
+CARE_PLAN_1093 = "cccccccc-0000-4000-8000-00000000c1a9"
+
+
+def test_1093_encounter_binds_to_care_plan_from_basedon(client):
+    pid = str(uuid.uuid4())
+    enc = _enc(pid)
+    enc["basedOn"] = [{"reference": f"CarePlan/{CARE_PLAN_1093}"}]
+    r = client.post("/api/v1/record/fhir/Encounter", json=enc, headers=_h(DASH))
+    assert r.status_code == 201, r.get_json()
+    row = db.session.get(live_model("Encounter"), r.get_json()["id"])
+    assert row.care_plan_guid == CARE_PLAN_1093
+
+
+def test_1093_unbound_encounter_has_no_care_plan(client):
+    pid = str(uuid.uuid4())
+    r = _post(client, DASH, pid)          # no basedOn -> stays NULL, as before
+    assert r.status_code == 201, r.get_json()
+    row = db.session.get(live_model("Encounter"), r.get_json()["id"])
+    assert row.care_plan_guid is None

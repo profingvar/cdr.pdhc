@@ -348,6 +348,11 @@ def _extract_per_type_columns(fhir: dict, resource_type: str) -> dict:
             out["class_code"] = cls["coding"][0].get("code")
         elif cls.get("code"):
             out["class_code"] = cls.get("code")
+        # #1093: bind the vårdkontakt to the patient's vårdplan (request.pdhc
+        # CarePlan) when the writer names it in basedOn. None when unbound
+        # (acute/first visit) — the column stays NULL, unchanged for everyone
+        # who does not send it.
+        out["care_plan_guid"] = _careplan_guid_from(fhir)
     elif resource_type == "DiagnosticReport":
         out["issued_at"] = _parse_datetime(fhir.get("issued"))
         out["status"] = fhir.get("status")
@@ -357,6 +362,8 @@ def _extract_per_type_columns(fhir: dict, resource_type: str) -> dict:
         out["encounter_guid"] = _ref_guid(fhir.get("encounter"), "Encounter")
         out["date_at"] = _parse_datetime(fhir.get("date"))
         out["performer_guid"] = _ref_guid(fhir.get("performer"), None)
+        # #1093: a decision/note bound to the same vårdplan as its vårdkontakt.
+        out["care_plan_guid"] = _careplan_guid_from(fhir)
     return out
 
 
@@ -373,6 +380,17 @@ def _ref_guid(ref, expected_type: str | None) -> str | None:
         return None
     tail = parts[-1]
     return tail[:36] or None
+
+
+def _careplan_guid_from(fhir: dict) -> str | None:
+    """#1093: the CarePlan guid this resource is basedOn, if any.
+    `basedOn: [{"reference": "CarePlan/<guid>"}]` -> guid; None when no
+    CarePlan is named (an unbound/acute contact)."""
+    for entry in (fhir.get("basedOn") or []):
+        g = _ref_guid(entry, "CarePlan")
+        if g:
+            return g
+    return None
 
 
 def _coding_canonical_uri(coding: dict) -> str | None:
