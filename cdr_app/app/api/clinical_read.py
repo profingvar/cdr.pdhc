@@ -418,6 +418,11 @@ def patient_series(guid):
             # #1044: original or endorsement, and who endorsed.
             Obs.review_status, Obs.endorses_guid, Obs.reviewed_by_user_guid,
             Obs.reviewed_by_name, Obs.reviewed_at,
+            # #1116: single-choice / categorical answers carry their value in
+            # value_code (Ja/Nej, EQ5D, ...) with value_quantity/value_string
+            # null. Projected so a coded answer is not blank in the series /
+            # flöde the way a quantity would not be.
+            Obs.value_code,
          )
          .filter(Obs.patient_guid == guid))
     q = _apply_org_scope(q, Obs)
@@ -495,6 +500,9 @@ def patient_series(guid):
         "value": float(vq) if vq is not None else None,
         "unit": unit,
         "value_string": vs,
+        # #1116: present (null when no coded value) so a consumer can fall
+        # back value -> value_string -> value_code for a categorical answer.
+        "value_code": vcode,
         "org_guid": org,
         # Named `observation_guid`, not `guid`: this payload already carries
         # an org guid and a transaction guid, and a bare `guid` in that
@@ -517,7 +525,7 @@ def patient_series(guid):
         "reviewed_by_name": rname,
         "reviewed_at": _iso(rat),
     } for (code, at, vq, unit, vs, org, obs_guid, txn, ingest, cp, origin,
-           rstatus, endorses, rby, rname, rat) in rows]
+           rstatus, endorses, rby, rname, rat, vcode) in rows]
     body = dict(patient_guid=guid, points=points, count=len(points),
                 order=order, limit=limit, truncated=truncated,
                 next_cursor=next_cursor)
@@ -628,6 +636,8 @@ def observation_detail(guid):
         "value": float(row.value_quantity) if row.value_quantity is not None else None,
         "unit": row.value_unit,
         "value_string": row.value_string,
+        # #1116: coded/categorical value (Ja/Nej, EQ5D). Null unless set.
+        "value_code": row.value_code,
         "org_guid": row.org_guid,
         "ingest_raw_guid": row.ingest_raw_guid,
         "context": context,

@@ -927,3 +927,8 @@ omitted, patient_guid dropped). Whole cdr suite 395 passed. NOT deployed.
 # #1093 (2026-12-11): bind vårdkontakt/beslut till vårdplan (care_plan_guid från basedOn)
 cdr_app/app/services/resource_writer.py              # _careplan_guid_from + care_plan_guid i Encounter/ClinicalImpression
 cdr_app/tests/test_record_writers_1064.py            # +2 test (bind från basedOn, kontroll utan)
+
+## 2026-12-17T15:55:24Z — #1116 value_code in clinical_read projection
+- cdr_app/app/api/clinical_read.py — project Obs.value_code in /series point dict and /observation detail (single-choice/categorical answers store their value in value_code; was dropped, dashboard showed blank for Ja/Nej & EQ5D)
+- cdr_app/tests/test_clinical_read.py — regression test_series_projects_value_code_for_categorical (proven to fail without the fix)
+- Deployed to cdr1 (cdr_pdhc_app) surgically 2026-12-17 (docker cp + restart, hash-guarded; image pre1116 tagged for rollback; server checkout updated). cdr2/cdr3 NOT yet patched — reach them on next rebuild from git; #1116 stays open for that.

@@ -610,3 +610,27 @@ def test_detail_carries_data_origin(app, client):
     assert ctx["data_origin"] == "patient_generated"
     ctx = client.get(DETAIL.format("o1"), headers=h).get_json()["context"]
     assert "data_origin" in ctx and ctx["data_origin"] is None
+
+
+def test_series_projects_value_code_for_categorical(app):
+    """#1116: a single-choice / categorical answer stores its value in
+    value_code (value_quantity and value_string both null). The series point
+    and the observation detail must carry it, else the dashboard shows the
+    question with a blank value (Ja/Nej, EQ5D)."""
+    with app.app_context():
+        Obs = live_model("Observation")
+        _db.session.add(Obs(
+            guid="o-cat-1", patient_guid="pat-a1", org_guid="org-a",
+            code_canonical="urn:pdhc:concept/medicine-today", effective_at=_dt(14),
+            status="final", raw_json={}, value_code="Ja"))
+        _db.session.commit()
+    h = dict(BASE_H, **{"X-Org-Guids": "org-a"})
+    c = app.test_client()
+    pts = c.get("/api/v1/clinical/patient/pat-a1/series"
+                "?code=urn:pdhc:concept/medicine-today", headers=h).get_json()["points"]
+    assert len(pts) == 1
+    p = pts[0]
+    assert p["value"] is None and p["value_string"] is None
+    assert p["value_code"] == "Ja"          # the fix: without it, the answer is blank
+    det = c.get("/api/v1/clinical/observation/o-cat-1", headers=h).get_json()
+    assert det["value_code"] == "Ja"
