@@ -932,3 +932,4 @@ cdr_app/tests/test_record_writers_1064.py            # +2 test (bind från based
 - cdr_app/app/api/clinical_read.py — project Obs.value_code in /series point dict and /observation detail (single-choice/categorical answers store their value in value_code; was dropped, dashboard showed blank for Ja/Nej & EQ5D)
 - cdr_app/tests/test_clinical_read.py — regression test_series_projects_value_code_for_categorical (proven to fail without the fix)
 - Deployed to cdr1 (cdr_pdhc_app) surgically 2026-12-17 (docker cp + restart, hash-guarded; image pre1116 tagged for rollback; server checkout updated). cdr2/cdr3 NOT yet patched — reach them on next rebuild from git; #1116 stays open for that.
+- 2026-12-24 `cdr_app/app/api/mirror.py` (new), `cdr_app/app/__init__.py`, `cdr_app/app/auth.py`, `cdr_app/.env.example`: the pseudonymised mirror's doors (plans/cdr1_cdr2_pseudonymised_mirror.md). Not deployed.

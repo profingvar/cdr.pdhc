@@ -139,8 +139,18 @@ def create_app(config_override=None):
         os.environ.get("STRICT_CANONICALISATION", "true").lower() in ("true", "1", "yes")
     )
 
+    # The pseudonymised mirror (app/api/mirror.py). SOURCE belongs on the
+    # clinical CDR, TARGET on the analysis CDR that receives the copy. Empty
+    # admits nobody; the pseudonym key itself is never given to a CDR.
+    app.config["MIRROR_SOURCE_KEY"] = os.environ.get("MIRROR_SOURCE_KEY", "")
+    app.config["MIRROR_TARGET_KEY"] = os.environ.get("MIRROR_TARGET_KEY", "")
+
     if config_override:
         app.config.update(config_override)
+
+    from .api.mirror import bp as mirror_bp, check_roles as check_mirror_roles
+    check_mirror_roles(app)
+    app.register_blueprint(mirror_bp, url_prefix="/api/v1/mirror")
 
     db.init_app(app)
     migrate.init_app(app, db)

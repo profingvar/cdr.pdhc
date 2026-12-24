@@ -161,6 +161,10 @@ def _public_path(path: str) -> bool:
         # #1059: a patient's extract authenticates a PERSON itself
         # (app/api/patient_extract.py), like the access log.
         or path.startswith("/api/v1/patient-extract/")
+        # The pseudonymised mirror's doors check their own keys
+        # (app/api/mirror.py). No KNOWN_FHIR_SERVICES entry: that would open
+        # the whole FHIR surface to the job.
+        or path.startswith("/api/v1/mirror/")
     )
 
 
