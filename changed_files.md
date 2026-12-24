@@ -934,3 +934,4 @@ cdr_app/tests/test_record_writers_1064.py            # +2 test (bind från based
 - Deployed to cdr1 (cdr_pdhc_app) surgically 2026-12-17 (docker cp + restart, hash-guarded; image pre1116 tagged for rollback; server checkout updated). cdr2/cdr3 NOT yet patched — reach them on next rebuild from git; #1116 stays open for that.
 - 2026-12-24 `cdr_app/app/api/mirror.py` (new), `cdr_app/app/__init__.py`, `cdr_app/app/auth.py`, `cdr_app/.env.example`: the pseudonymised mirror's doors (plans/cdr1_cdr2_pseudonymised_mirror.md). Not deployed.
 - 2026-12-24 `cdr_app/app/api/mirror.py`, `cdr_app/app/__init__.py`: a mirrored CDR requires a stated purpose, refuses research, and takes patients and measurements from the mirror only.
+- 2026-12-24 `cdr_app/app/services/read_audit.py`, `cdr_app/app/api/mirror.py`, `cdr_app/tests/test_read_audit.py`: the read log records the purpose a service states, and a read refused for its purpose is logged as denied.

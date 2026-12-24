@@ -29,6 +29,7 @@ from sqlalchemy import and_, or_
 from app import db
 from app.models import AuditLog
 from app.models.resources import live_model
+from app.services.read_audit import record_read_audit
 
 bp = Blueprint("mirror", __name__)
 
@@ -118,9 +119,13 @@ def guard_mirrored_rows():
             or path == "/api/v1/fhir/Bundle"):
         return jsonify(error="mirror_only", message=(
             "this CDR takes patients and measurements from the mirror only")), 403
-    if (_MIRRORED.match(path) and getattr(g, "source_service", None)
+    mirrored = _MIRRORED.match(path)
+    if (mirrored and getattr(g, "source_service", None)
             and (request.headers.get("X-Access-Purpose") or "").strip().lower()
             not in MIRROR_PURPOSES):
+        record_read_audit(resource_type=mirrored.group(2).capitalize(),
+                          response_status=403, outcome="denied",
+                          detail={"refusal_code": "PURPOSE_REQUIRED"})
         return jsonify(error="purpose_required", message=(
             "this CDR holds pseudonymised patients: state X-Access-Purpose, "
             f"one of {', '.join(sorted(MIRROR_PURPOSES))}")), 403

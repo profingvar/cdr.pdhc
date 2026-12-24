@@ -103,3 +103,53 @@ def test_service_read_carries_forwarded_operator_sid(client, fake_canon, app):
     row = _rows(app)[0]
     assert row.caller_service == "sim.pdhc"
     assert row.session_id == "sid-chain-1"
+
+
+# -- the purpose a service states (2026-12-24) ----------------------------
+
+SIM = {"X-Source-Service": "sim.pdhc", "X-Service-Key": "test-sim-key"}
+
+
+@pytest.mark.parametrize("stated", ["statistics", " Quality_Registry "])
+def test_a_services_stated_purpose_is_logged(client, fake_canon, app, stated):
+    from app.services import analysis_consent as ac
+    _seed_two_patients(client)
+    with patch.object(ac, "_analysis_filter",
+                      return_value={"allowed": [], "excluded": []}):
+        r = client.get("/api/v1/fhir/Observation",
+                       headers={**SIM, "X-Access-Purpose": stated})
+    assert r.status_code == 200
+    row, = _rows(app)
+    assert (row.caller_service, row.purpose) == ("sim.pdhc", stated.strip().lower())
+    assert row.access_basis is None and row.role_guid is None
+
+
+def test_free_text_never_reaches_the_purpose_column(app):
+    from flask import g
+    with app.test_request_context("/api/v1/fhir/Observation", headers={
+            "X-Access-Purpose": "Anna Andersson"}):
+        g.access_blob = {"service_source": "sim.pdhc"}
+        ra.record_read_audit(resource_type="Observation")
+    row, = _rows(app)
+    assert row.purpose is None
+
+
+def test_an_operator_cannot_state_a_purpose_by_header(client, fake_canon, app):
+    _seed_two_patients(client)
+    client.get("/api/v1/fhir/Observation",
+               headers={**DOCTOR, "X-Access-Purpose": "quality_registry"})
+    row, = _rows(app)
+    assert row.purpose == "statistics"             # derived from the role
+
+
+@pytest.mark.parametrize("stated,logged", [(None, None), ("research", "research")])
+def test_a_refused_read_of_a_mirrored_cdr_is_logged(client, app, monkeypatch,
+                                                    stated, logged):
+    monkeypatch.setitem(app.config, "MIRROR_TARGET_KEY", "k")
+    headers = {**SIM, **({"X-Access-Purpose": stated} if stated else {})}
+    r = client.get("/api/v1/fhir/Observation", headers=headers)
+    assert r.status_code == 403
+    row, = _rows(app)
+    assert (row.outcome, row.response_status, row.purpose) == ("denied", 403, logged)
+    assert (row.caller_service, row.resource_type) == ("sim.pdhc", "Observation")
+    assert row.detail == {"refusal_code": "PURPOSE_REQUIRED"}

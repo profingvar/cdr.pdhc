@@ -11,9 +11,10 @@ Tuple derivation (plans/pdhc_data_shapes.md §5):
     mapping (analysis_consent.analysis_purpose); access_basis su_admin /
     research_consent (research reads admitted by the ips join) /
     same_unit.
-  - machine (service-key): caller_service only, tuple NULL — the
-    sibling reader (dashboard #415, sim) holds the operator context and
-    logs the real purpose on its side.
+  - machine (service-key): caller_service, and the purpose it stated in
+    X-Access-Purpose when that is one a service may declare (2026-12-24).
+    The rest of the tuple is NULL — the sibling reader (dashboard #415, sim)
+    holds the operator context and logs the real purpose on its side.
 
 #984 (operator, 2026-11-17): this table is THE ONE access log for
 diagnoses. A service caller named in ``ON_BEHALF_SERVICES`` may add, per
@@ -48,7 +49,8 @@ from flask import g, jsonify, request
 from app import db
 from app.auth import scope_org_guids
 from app.models import ReadAudit
-from app.services.analysis_consent import analysis_purpose
+from app.services.analysis_consent import (
+    DECLARABLE_SERVICE_PURPOSES, PURPOSE_HEADER, analysis_purpose)
 
 log = logging.getLogger(__name__)
 
@@ -139,6 +141,12 @@ def _forwarded_session_id() -> str | None:
     return val[:128] if val else None
 
 
+def _stated_purpose() -> str | None:
+    """The purpose a service declared. Free text is never written to the log."""
+    raw = (request.headers.get(PURPOSE_HEADER) or "").strip().lower()
+    return raw if raw in DECLARABLE_SERVICE_PURPOSES else None
+
+
 def _active_role_guid(blob: dict) -> str | None:
     affs = blob.get("affiliations") or []
     active_guid = blob.get("active_affiliation_guid")
@@ -189,7 +197,9 @@ def record_read_audit(*, resource_type: str | None = None,
             outcome=outcome or "served",
             detail=merged or None,
         )
-        if not service and blob:
+        if service:
+            row.purpose = _stated_purpose()
+        elif blob:
             purpose, _projects = analysis_purpose(blob)
             row.role_guid = _active_role_guid(blob)
             row.purpose = purpose if not blob.get("is_su_admin") \
