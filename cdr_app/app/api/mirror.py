@@ -19,10 +19,11 @@ refuses to start in that case.
 from __future__ import annotations
 
 import hmac
+import re
 import uuid
 from datetime import datetime, timezone
 
-from flask import Blueprint, abort, current_app, jsonify, request
+from flask import Blueprint, abort, current_app, g, jsonify, request
 from sqlalchemy import and_, or_
 
 from app import db
@@ -92,6 +93,38 @@ def _iso(value) -> str | None:
     if value.tzinfo is None:                       # sqlite drops the zone
         value = value.replace(tzinfo=timezone.utc)
     return value.isoformat()
+
+
+#: What a mirrored CDR may be read for (operator 2026-12-24).
+MIRROR_PURPOSES = frozenset({"statistics", "quality_registry"})
+_MIRRORED = re.compile(r"/api/v1/(fhir|canonical)/(Observation|Patient)(/|$)", re.I)
+
+
+def guard_mirrored_rows():
+    """before_request, on a TARGET only.
+
+    A mirrored patient cannot be recognised by eps, so its consent filter lets
+    them through for everything but research. The decision about what they may be
+    used for is therefore made here: a service must state one of the agreed
+    purposes. Conditions are not mirrored (icd11 and eps own them) and are not
+    affected. And nobody but the mirror writes patients or measurements here:
+    a simulated patient among the mirrored ones could not be told apart.
+    """
+    if not current_app.config.get("MIRROR_TARGET_KEY"):
+        return None
+    path, method = request.path, request.method
+    if method in ("POST", "PUT") and (
+            path.startswith("/api/v1/ingest") or _MIRRORED.match(path)
+            or path == "/api/v1/fhir/Bundle"):
+        return jsonify(error="mirror_only", message=(
+            "this CDR takes patients and measurements from the mirror only")), 403
+    if (_MIRRORED.match(path) and getattr(g, "source_service", None)
+            and (request.headers.get("X-Access-Purpose") or "").strip().lower()
+            not in MIRROR_PURPOSES):
+        return jsonify(error="purpose_required", message=(
+            "this CDR holds pseudonymised patients: state X-Access-Purpose, "
+            f"one of {', '.join(sorted(MIRROR_PURPOSES))}")), 403
+    return None
 
 
 # -- source ---------------------------------------------------------------

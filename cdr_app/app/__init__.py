@@ -157,6 +157,8 @@ def create_app(config_override=None):
 
     from .auth import install_request_loader, register_cli
     install_request_loader(app)
+    from .api.mirror import guard_mirrored_rows
+    app.before_request(guard_mirrored_rows)   # after the loader: needs the caller
     register_cli(app)
 
     from .routes.auth import bp as auth_bp
