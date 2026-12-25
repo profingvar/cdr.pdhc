@@ -2364,3 +2364,4 @@ logged as denied. Suite 1060. Rows from before the deploy have no purpose.
 - Open: cdr2's keys were on that server 2026-12-21 to 12-25 and are still live; rotation proposed.
 - Plan for moving diagnoses to cdr1: `plans/diagnoses_to_cdr1.md` (workspace repo).
 - Open: cdr2's purpose rule covers Observation and Patient, not Condition: a service key read Condition with no stated purpose (200).
+- Later 2026-12-25: mirror doors take diagnoses (code, status, dates); cdr2 refuses a service that reads Condition with no purpose, except icd11 and eps while the register is still there. Deployed to all four CDRs. cdr 1060, mirror 65 tests. Rollback tag `:prediag`.
