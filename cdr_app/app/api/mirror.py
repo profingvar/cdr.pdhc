@@ -41,16 +41,26 @@ BATCH = 200
 #: purpose: a simulated row must never reach the mirror by way of the clinical
 #: repository. A new producer stays out until it is named here.
 SOURCE_PRODUCERS = ("gateway.pdhc", "cdr.pdhc/review")
+#: Diagnoses come from the register only: icd11 checks every code at entry.
+CONDITION_PRODUCERS = ("icd11.pdhc",)
 
 #: FHIR keys the job needs to rebuild an Observation. No text, note or subject.
 FHIR_KEYS = ("status", "code", "category", "component", "valueQuantity",
              "valueCodeableConcept", "valueBoolean", "valueInteger")
+
+#: The same for a Condition. Who set it, when it was written down, its
+#: identifiers (one is the real guid) and its extensions are never sent.
+CONDITION_FHIR_KEYS = ("code", "clinicalStatus", "verificationStatus",
+                       "onsetDateTime", "abatementDateTime")
 
 PATIENT_KEYS = frozenset({"guid", "version_id", "mapping_version", "gender",
                           "birth_year"})
 OBSERVATION_KEYS = frozenset({
     "guid", "version_id", "mapping_version", "patient_guid", "org_guid",
     "patient_org_guid", "code_canonical", "effective_at", "fhir"})
+CONDITION_KEYS = frozenset({
+    "guid", "version_id", "mapping_version", "patient_guid",
+    "patient_org_guid", "code_canonical", "fhir"})
 #: What a mirrored Observation body may hold. Anything else is refused.
 TARGET_FHIR_KEYS = frozenset(FHIR_KEYS)
 
@@ -98,7 +108,12 @@ def _iso(value) -> str | None:
 
 #: What a mirrored CDR may be read for (operator 2026-12-24).
 MIRROR_PURPOSES = frozenset({"statistics", "quality_registry"})
-_MIRRORED = re.compile(r"/api/v1/(fhir|canonical)/(Observation|Patient)(/|$)", re.I)
+_MIRRORED = re.compile(r"/api/v1/(fhir|canonical)/(Observation|Patient|Condition)(/|$)", re.I)
+#: The diagnosis register (icd11) and the patient summary fed from it (eps) use
+#: real guids. Where the register still lives on the mirrored CDR they keep
+#: their access to Condition; once it has moved, their keys are removed there
+#: and this admits nobody.
+REGISTER_SERVICES = frozenset({"icd11.pdhc", "eps.pdhc"})
 
 
 def guard_mirrored_rows():
@@ -107,19 +122,23 @@ def guard_mirrored_rows():
     A mirrored patient cannot be recognised by eps, so its consent filter lets
     them through for everything but research. The decision about what they may be
     used for is therefore made here: a service must state one of the agreed
-    purposes. Conditions are not mirrored (icd11 and eps own them) and are not
-    affected. And nobody but the mirror writes patients or measurements here:
-    a simulated patient among the mirrored ones could not be told apart.
+    purposes. And nobody but the mirror writes patients, measurements or
+    diagnoses here: a simulated patient among the mirrored ones could not be
+    told apart. The exception is REGISTER_SERVICES.
     """
     if not current_app.config.get("MIRROR_TARGET_KEY"):
         return None
     path, method = request.path, request.method
+    mirrored = _MIRRORED.match(path)
+    if (mirrored and mirrored.group(2).lower() == "condition"
+            and getattr(g, "source_service", None) in REGISTER_SERVICES):
+        return None
     if method in ("POST", "PUT") and (
-            path.startswith("/api/v1/ingest") or _MIRRORED.match(path)
+            path.startswith("/api/v1/ingest") or mirrored
             or path == "/api/v1/fhir/Bundle"):
         return jsonify(error="mirror_only", message=(
-            "this CDR takes patients and measurements from the mirror only")), 403
-    mirrored = _MIRRORED.match(path)
+            "this CDR takes patients, measurements and diagnoses from "
+            "the mirror only")), 403
     if (mirrored and getattr(g, "source_service", None)
             and (request.headers.get("X-Access-Purpose") or "").strip().lower()
             not in MIRROR_PURPOSES):
@@ -150,16 +169,33 @@ def _eligible(Obs):
             Obs.status.notin_(("entered-in-error", "cancelled"))))
 
 
+def _eligible_condition(Con):
+    """A diagnosis as it stands in the register, unless entered by mistake."""
+    return and_(
+        Con.source.in_(CONDITION_PRODUCERS),
+        Con.patient_guid.isnot(None),
+        Con.review_status.is_(None),
+        or_(Con.data_origin.is_(None), Con.data_origin != "patient_generated"),
+        or_(Con.verification_status.is_(None),
+            Con.verification_status != "entered-in-error"))
+
+
+_ELIGIBLE = {"Observation": _eligible, "Condition": _eligible_condition}
+
+
 @bp.get("/source/manifest")
 def source_manifest():
     _require("MIRROR_SOURCE_KEY")
-    Obs, Pat = live_model("Observation"), live_model("Patient")
+    kind = request.args.get("kind", "Observation")
+    if kind not in _ELIGIBLE:
+        abort(400, description="kind must be Observation or Condition")
+    Row, Pat = live_model(kind), live_model("Patient")
     after = request.args.get("after", "")
-    rows = (db.session.query(Obs.guid, Obs.patient_guid, Obs.version_id,
+    rows = (db.session.query(Row.guid, Row.patient_guid, Row.version_id,
                              Pat.version_id)
-            .outerjoin(Pat, Pat.guid == Obs.patient_guid)
-            .filter(_eligible(Obs), Obs.guid > after)
-            .order_by(Obs.guid).limit(PAGE).all())
+            .outerjoin(Pat, Pat.guid == Row.patient_guid)
+            .filter(_ELIGIBLE[kind](Row), Row.guid > after)
+            .order_by(Row.guid).limit(PAGE).all())
     return jsonify(
         items=[{"guid": g, "patient_guid": p, "version_id": v,
                 "patient_version_id": pv} for g, p, v, pv in rows],
@@ -169,7 +205,10 @@ def source_manifest():
 @bp.post("/source/fetch")
 def source_fetch():
     _require("MIRROR_SOURCE_KEY")
-    Obs, Pat = live_model("Observation"), live_model("Patient")
+    Obs, Pat, Con = map(live_model, ("Observation", "Patient", "Condition"))
+    conditions = (db.session.query(Con)
+                  .filter(_eligible_condition(Con),
+                          Con.guid.in_(_json_list("conditions"))).all())
     observations = (db.session.query(Obs)
                     .filter(_eligible(Obs), Obs.guid.in_(_json_list("observations")))
                     .all())
@@ -185,13 +224,21 @@ def source_fetch():
             "fhir": {k: (r.raw_json or {}).get(k) for k in FHIR_KEYS
                      if (r.raw_json or {}).get(k) is not None},
         } for r in observations],
+        "conditions": [{
+            "guid": r.guid, "version_id": r.version_id,
+            "patient_guid": r.patient_guid,
+            "patient_org_guid": r.patient_org_guid,
+            "code_canonical": r.code_canonical,
+            "fhir": {k: (r.raw_json or {}).get(k) for k in CONDITION_FHIR_KEYS
+                     if (r.raw_json or {}).get(k) is not None},
+        } for r in conditions],
         "patients": [{
             "guid": r.guid, "version_id": r.version_id, "gender": r.gender,
             "birth_year": r.birth_date.year if r.birth_date else None,
         } for r in patients],
     }
     _audit("mirror_source_fetch", observations=len(observations),
-           patients=len(patients))
+           conditions=len(conditions), patients=len(patients))
     db.session.commit()
     return jsonify(out)
 
@@ -202,8 +249,8 @@ def source_fetch():
 def target_manifest():
     _require("MIRROR_TARGET_KEY")
     kind = request.args.get("kind")
-    if kind not in ("Patient", "Observation"):
-        abort(400, description="kind must be Patient or Observation")
+    if kind not in ("Patient", *_ELIGIBLE):
+        abort(400, description="kind must be Patient, Observation or Condition")
     M = live_model(kind)
     rows = (db.session.query(M.guid, M.version_id, M.mapping_version)
             .filter(M.source == SOURCE, M.guid > request.args.get("after", ""))
@@ -250,10 +297,15 @@ def target_upsert():
                              ("guid", "patient_guid", "org_guid",
                               "patient_org_guid"))
                     for o in _json_list("observations")]
-    for o in observations:
-        if not isinstance(o["fhir"], dict) or set(o["fhir"]) - TARGET_FHIR_KEYS:
-            abort(422, description="a mirrored Observation body holds a field "
-                                   "that is not agreed")
+    conditions = [_checked(c, CONDITION_KEYS,
+                           ("guid", "patient_guid", "patient_org_guid"))
+                  for c in _json_list("conditions")]
+    for rows, agreed in ((observations, TARGET_FHIR_KEYS),
+                         (conditions, frozenset(CONDITION_FHIR_KEYS))):
+        for row in rows:
+            if not isinstance(row["fhir"], dict) or set(row["fhir"]) - agreed:
+                abort(422, description="a mirrored body holds a field that is "
+                                       "not agreed")
     for p in patients:
         body = {"resourceType": "Patient", "id": p["guid"]}
         if p["gender"]:
@@ -285,17 +337,32 @@ def target_upsert():
                              if o["effective_at"] else None),
             "version_id": o["version_id"],
             "mapping_version": o["mapping_version"]})
-    _audit("mirror_target_upsert", observations=len(observations),
-           patients=len(patients))
+    for c in conditions:
+        body = {"resourceType": "Condition", "id": c["guid"], **c["fhir"],
+                "subject": {"reference": f"Patient/{c['patient_guid']}"}}
+        columns = _extract_per_type_columns(body, "Condition")
+        _put(live_model("Condition"), c["guid"], {
+            **columns,
+            "raw_json": body, "source": SOURCE,
+            "patient_guid": c["patient_guid"],
+            "patient_org_guid": c["patient_org_guid"],
+            "code_canonical": c["code_canonical"],
+            "effective_at": columns["onset_at"],
+            "version_id": c["version_id"],
+            "mapping_version": c["mapping_version"]})
+    done = {"patients": len(patients), "observations": len(observations),
+            "conditions": len(conditions)}
+    _audit("mirror_target_upsert", **done)
     db.session.commit()
-    return jsonify(patients=len(patients), observations=len(observations))
+    return jsonify(done)
 
 
 @bp.post("/target/delete")
 def target_delete():
     _require("MIRROR_TARGET_KEY")
     done = {}
-    for name, kind in (("observations", "Observation"), ("patients", "Patient")):
+    for name, kind in (("observations", "Observation"),
+                       ("conditions", "Condition"), ("patients", "Patient")):
         M = live_model(kind)
         done[name] = (db.session.query(M)
                       .filter(M.source == SOURCE, M.guid.in_(_json_list(name)))
