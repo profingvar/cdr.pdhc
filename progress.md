@@ -2360,5 +2360,7 @@ logged as denied. Suite 1060. Rows from before the deploy have no purpose.
 - Four files (`app/__init__.py`, `app/api/mirror.py`, `app/auth.py`, `app/services/read_audit.py`) layered on the running images; container and source hashes equal git on both. All four CDRs now run the same code.
 - The mirror doors answer 403 on cdr3 (no key set). cdr3 smoke 18/18, analyse smoke 9/9, row counts on cdrnorrland unchanged.
 - Rollback: image tags `cdr_pdhc_3-app:prealign` (miserver), `cdr_pdhc_2-app:prealign` (Hetzner); tgz `prealign_*` in `~/backups/predeploy/`.
-- Open: cdrnorrland holds 10 copied diagnoses with original patient ids, old logs and copies of cdr2's `.env`. Removal awaits the operator's go on exact counts.
+- cdrnorrland cleaned the same day (operator approved the counts): 10 Condition, 10 change_feed, 26,225 cdr_read_audit and 81,398 audit_log rows copied from cdr2, 2 users, 2 dumps, the source archive and an old `.env` copy. One count-checked transaction; append-only trigger re-enabled; 0 rows left naming the 7 patients; 11,400 observations and 50 patients kept. The operator states all 7 are test persons.
+- Open: cdr2's keys were on that server 2026-12-21 to 12-25 and are still live; rotation proposed.
+- Plan for moving diagnoses to cdr1: `plans/diagnoses_to_cdr1.md` (workspace repo).
 - Open: cdr2's purpose rule covers Observation and Patient, not Condition: a service key read Condition with no stated purpose (200).
