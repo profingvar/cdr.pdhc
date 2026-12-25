@@ -2349,3 +2349,8 @@ DEPLOYED cdr1/2/3 (kirurgisk docker cp + build-context + restart; tagg pre1093 r
 _extract_per_type_columns sätter nu care_plan_guid för Encounter och ClinicalImpression ur basedOn: CarePlan/<guid>.
 Additivt/bakåtkompatibelt (NULL när ingen plan). Kod-only, ingen migration (kolumnen fanns). Full cdr-svit 1053 gröna;
 bind-testet faller mot ogjord fix. EJ committad/pushad än. NÄSTA: dashboard skickar basedOn + planval i vårdkontaktsformulären.
+
+## 2026-12-24 — the read log records the purpose a service states
+Deployed cdr1 and cdr2 (rollback tag `:pretrend`), not cdr3. `cdr_read_audit.purpose` holds statistics, research
+or quality_registry as stated; free text is not stored. On a mirrored CDR a read refused for its purpose is
+logged as denied. Suite 1060. Rows from before the deploy have no purpose.
