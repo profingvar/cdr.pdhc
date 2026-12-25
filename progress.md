@@ -2354,3 +2354,11 @@ bind-testet faller mot ogjord fix. EJ committad/pushad än. NÄSTA: dashboard sk
 Deployed cdr1 and cdr2 (rollback tag `:pretrend`), not cdr3. `cdr_read_audit.purpose` holds statistics, research
 or quality_registry as stated; free text is not stored. On a mirrored CDR a read refused for its purpose is
 logged as denied. Suite 1060. Rows from before the deploy have no purpose.
+
+## 2026-12-25: cdr3 and cdrnorrland aligned with cdr2
+
+- Four files (`app/__init__.py`, `app/api/mirror.py`, `app/auth.py`, `app/services/read_audit.py`) layered on the running images; container and source hashes equal git on both. All four CDRs now run the same code.
+- The mirror doors answer 403 on cdr3 (no key set). cdr3 smoke 18/18, analyse smoke 9/9, row counts on cdrnorrland unchanged.
+- Rollback: image tags `cdr_pdhc_3-app:prealign` (miserver), `cdr_pdhc_2-app:prealign` (Hetzner); tgz `prealign_*` in `~/backups/predeploy/`.
+- Open: cdrnorrland holds 10 copied diagnoses with original patient ids, old logs and copies of cdr2's `.env`. Removal awaits the operator's go on exact counts.
+- Open: cdr2's purpose rule covers Observation and Patient, not Condition: a service key read Condition with no stated purpose (200).
