@@ -5,6 +5,10 @@ into an analysis repository. It compares two manifests on every run, so it
 needs no cursor, and an approval, a withdrawal and a deletion are all just a
 difference.
 
+Only the patient is pseudonymised (operator 2026-12-26). Clinicians, clinics
+and caregivers keep their identity; a patient or relative named as performer is
+never sent.
+
   SOURCE (clinical CDR, ``MIRROR_SOURCE_KEY``): what may be copied. Names,
   identifiers, the exact birth date and notes are never sent, not even to the
   job. The job drops the rest (display texts inside codings).
@@ -46,12 +50,18 @@ CONDITION_PRODUCERS = ("icd11.pdhc",)
 
 #: FHIR keys the job needs to rebuild an Observation. No text, note or subject.
 FHIR_KEYS = ("status", "code", "category", "component", "valueQuantity",
-             "valueCodeableConcept", "valueBoolean", "valueInteger")
+             "valueCodeableConcept", "valueBoolean", "valueInteger",
+             "performer", "extension")
+#: The only extensions that are sent: who ordered the measurement.
+ORDERED_BY = frozenset({"urn:pdhc:fhir:extension:requester",
+                        "urn:pdhc:fhir:extension:requesting-organization"})
+CARE_TYPES = frozenset({"Practitioner", "PractitionerRole", "Organization"})
 
-#: The same for a Condition. Who set it, when it was written down, its
-#: identifiers (one is the real guid) and its extensions are never sent.
+#: The same for a Condition. When it was written down, its identifiers (one is
+#: the real guid) and its extensions are never sent.
 CONDITION_FHIR_KEYS = ("code", "clinicalStatus", "verificationStatus",
-                       "onsetDateTime", "abatementDateTime")
+                       "onsetDateTime", "abatementDateTime",
+                       "recorder", "asserter", "participant")
 
 PATIENT_KEYS = frozenset({"guid", "version_id", "mapping_version", "gender",
                           "birth_year"})
@@ -63,6 +73,32 @@ CONDITION_KEYS = frozenset({
     "patient_org_guid", "code_canonical", "fhir"})
 #: What a mirrored Observation body may hold. Anything else is refused.
 TARGET_FHIR_KEYS = frozenset(FHIR_KEYS)
+
+
+def _is_care(actor) -> bool:
+    """A clinician or an organisation, and not a patient or a relative."""
+    if not isinstance(actor, dict):
+        return False
+    ref = actor.get("reference") or ""
+    kind = actor.get("type") or str(ref).split("/")[0]
+    return kind in CARE_TYPES and not re.search(
+        r"(^|/)(patient|relatedperson)s?/", str(ref), re.I)
+
+
+def _care_only(raw: dict | None, keys: tuple) -> dict:
+    """The agreed keys of a FHIR body, without any person who is not care staff."""
+    out = {k: raw[k] for k in keys if (raw or {}).get(k) is not None}
+    for k in ("recorder", "asserter"):
+        if k in out and not _is_care(out[k]):
+            del out[k]
+    for k, inner in (("performer", None), ("participant", "actor"),
+                     ("extension", "valueReference")):
+        if k in out:
+            items = out[k] if isinstance(out[k], list) else []
+            out[k] = [i for i in items if isinstance(i, dict)
+                      and _is_care(i.get(inner) if inner else i)
+                      and (k != "extension" or i.get("url") in ORDERED_BY)]
+    return {k: v for k, v in out.items() if v != []}
 
 
 def check_roles(app) -> None:
@@ -221,16 +257,14 @@ def source_fetch():
             "patient_org_guid": r.patient_org_guid,
             "code_canonical": r.code_canonical,
             "effective_at": _iso(r.effective_at),
-            "fhir": {k: (r.raw_json or {}).get(k) for k in FHIR_KEYS
-                     if (r.raw_json or {}).get(k) is not None},
+            "fhir": _care_only(r.raw_json, FHIR_KEYS),
         } for r in observations],
         "conditions": [{
             "guid": r.guid, "version_id": r.version_id,
             "patient_guid": r.patient_guid,
             "patient_org_guid": r.patient_org_guid,
             "code_canonical": r.code_canonical,
-            "fhir": {k: (r.raw_json or {}).get(k) for k in CONDITION_FHIR_KEYS
-                     if (r.raw_json or {}).get(k) is not None},
+            "fhir": _care_only(r.raw_json, CONDITION_FHIR_KEYS),
         } for r in conditions],
         "patients": [{
             "guid": r.guid, "version_id": r.version_id, "gender": r.gender,
@@ -306,6 +340,9 @@ def target_upsert():
             if not isinstance(row["fhir"], dict) or set(row["fhir"]) - agreed:
                 abort(422, description="a mirrored body holds a field that is "
                                        "not agreed")
+            if _care_only(row["fhir"], tuple(row["fhir"])) != row["fhir"]:
+                abort(422, description="a mirrored body names someone who is "
+                                       "not care staff")
     for p in patients:
         body = {"resourceType": "Patient", "id": p["guid"]}
         if p["gender"]:
@@ -322,11 +359,17 @@ def target_upsert():
                 "subject": {"reference": f"Patient/{o['patient_guid']}"}}
         if o["effective_at"]:
             body["effectiveDateTime"] = o["effective_at"]
-        if o["org_guid"]:
-            body["performer"] = [{
+        performers = body.pop("performer", [])
+        if o["org_guid"] and not any(p.get("type") == "Organization"
+                                     for p in performers):
+            performers.append({
                 "type": "Organization",
                 "reference": f"Organization/{o['org_guid']}",
-                "identifier": {"value": o["org_guid"]}}]
+                "identifier": {"value": o["org_guid"]}})
+        if performers:
+            # The organisation first: analyse reads the first performer as it.
+            body["performer"] = sorted(
+                performers, key=lambda p: p.get("type") != "Organization")
         _put(live_model("Observation"), o["guid"], {
             **_extract_per_type_columns(body, "Observation"),
             "raw_json": body, "source": SOURCE,

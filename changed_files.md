@@ -937,3 +937,5 @@ cdr_app/tests/test_record_writers_1064.py            # +2 test (bind från based
 - 2026-12-24 `cdr_app/app/services/read_audit.py`, `cdr_app/app/api/mirror.py`, `cdr_app/tests/test_read_audit.py`: the read log records the purpose a service states, and a read refused for its purpose is logged as denied.
 - 2026-12-25: deployed to cdr3 and cdrnorrland, no source change: cdr_app/app/__init__.py, app/api/mirror.py, app/auth.py, app/services/read_audit.py; progress.md
 - 2026-12-25: cdr_app/app/api/mirror.py (diagnoses)
+
+- 2026-12-26: cdr_app/app/api/mirror.py (mirror keeps clinicians and clinics; patients named as performer never sent). Live on all four CDRs.
