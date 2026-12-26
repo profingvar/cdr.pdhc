@@ -161,6 +161,11 @@ def guard_mirrored_rows():
     purposes. And nobody but the mirror writes patients, measurements or
     diagnoses here: a simulated patient among the mirrored ones could not be
     told apart. The exception is REGISTER_SERVICES.
+
+    A person who logs in reads no rows here unless they are a system
+    administrator. Clinics keep their real ids in the mirror, so the ordinary
+    clinic scope would show staff their own patients with exact dates, and the
+    pseudonyms would hide nothing. Results are read through analyse.pdhc.
     """
     if not current_app.config.get("MIRROR_TARGET_KEY"):
         return None
@@ -175,6 +180,13 @@ def guard_mirrored_rows():
         return jsonify(error="mirror_only", message=(
             "this CDR takes patients, measurements and diagnoses from "
             "the mirror only")), 403
+    if (mirrored and not getattr(g, "source_service", None)
+            and not (getattr(g, "access_blob", None) or {}).get("is_su_admin")):
+        record_read_audit(resource_type=mirrored.group(2).capitalize(),
+                          response_status=403, outcome="denied",
+                          detail={"refusal_code": "MIRROR_NO_DIRECT_READ"})
+        return jsonify(error="no_direct_read", message=(
+            "this CDR holds pseudonymised patients: use analyse.pdhc")), 403
     if (mirrored and getattr(g, "source_service", None)
             and (request.headers.get("X-Access-Purpose") or "").strip().lower()
             not in MIRROR_PURPOSES):
