@@ -80,18 +80,29 @@ from app.services.read_audit import record_read_audit
 PATIENT_ORG_TAG_SYSTEM = "urn:pdhc:patient-org-guid"
 PATIENT_ORG_TAG_SERVICES = frozenset({"record.pdhc"})
 
+#: analyse.pdhc's nodes count per clinic, and need the same unit for it. Only
+#: when the read asks (`_pdhc_patient_org=1`): analyse also passes rows on to
+#: other callers, and those must keep looking as they did.
+PATIENT_ORG_ON_REQUEST_SERVICES = frozenset({"analyse.pdhc"})
+
 #: #1070/#1044: a service that only ever sees CARE-recorded rows. eps derives
 #: the patient card from these Conditions, and a patient-generated row is never
 #: an EPS source, so the search drops rows with a data_origin for it.
 CARE_RECORDED_ONLY_SERVICES = frozenset({"eps.pdhc"})
 
 
+def _wants_patient_org() -> bool:
+    source = getattr(g, "source_service", None)
+    return source in PATIENT_ORG_TAG_SERVICES or (
+        source in PATIENT_ORG_ON_REQUEST_SERVICES
+        and request.args.get("_pdhc_patient_org") == "1")
+
+
 def _out(row, resource_type: str):
-    """The FHIR body to serve for `row`: its stored raw_json, or for record's
-    key a copy of an Observation with the patient-org tag added."""
+    """The FHIR body to serve for `row`: its stored raw_json, or for a caller
+    that may have it a copy of an Observation with the patient-org tag."""
     body = row.raw_json
-    if (resource_type != "Observation"
-            or getattr(g, "source_service", None) not in PATIENT_ORG_TAG_SERVICES
+    if (resource_type != "Observation" or not _wants_patient_org()
             or not isinstance(body, dict)):
         return body
     org = getattr(row, "patient_org_guid", None)

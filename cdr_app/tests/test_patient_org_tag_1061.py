@@ -25,6 +25,9 @@ RECORD = {"X-Source-Service": "record.pdhc", "X-Service-Key": RECORD_KEY,
           "X-Operator-User-Guid": "d0c70000-0000-4000-8000-000000001061"}
 DASH_KEY = "test-dash-1061"
 DASH = {"X-Source-Service": "dashboard.pdhc", "X-Service-Key": DASH_KEY}
+ANALYSE_KEY = "test-analyse-1061"
+ANALYSE = {"X-Source-Service": "analyse.pdhc", "X-Service-Key": ANALYSE_KEY,
+           "X-Access-Purpose": "statistics"}
 UNIT = "aaaaaaaa-0000-4000-8000-000000001061"
 PERFORMER = "eeeeeeee-0000-4000-8000-000000001061"
 BODY = {"resourceType": "Observation", "status": "final",
@@ -36,6 +39,7 @@ BODY = {"resourceType": "Observation", "status": "final",
 def _keys(app, monkeypatch):
     monkeypatch.setitem(app.config, "RECORD_PDHC_SERVICE_KEY", RECORD_KEY)
     monkeypatch.setitem(app.config, "DASHBOARD_PDHC_SERVICE_KEY", DASH_KEY)
+    monkeypatch.setitem(app.config, "ANALYSE_PDHC_SERVICE_KEY", ANALYSE_KEY)
 
 
 @pytest.fixture(autouse=True)
@@ -129,3 +133,35 @@ def test_a_stale_tag_in_the_body_is_replaced_not_duplicated(client):
     db.session.commit()
     [res] = _search(client, p, RECORD)
     assert _tags(res) == [{"system": PATIENT_ORG_TAG_SYSTEM, "code": UNIT}]
+
+
+@pytest.fixture
+def _consent(monkeypatch):
+    import app.api.fhir_read as fr
+    monkeypatch.setattr(fr, "consent_allowed_guids", lambda guids: set(guids))
+
+
+def test_analyse_gets_the_unit_only_when_it_asks(client, _consent):
+    p = str(uuid.uuid4())
+    _row(p)
+    [plain] = _search(client, p, ANALYSE)
+    assert plain == BODY
+    [asked] = _search(client, f"{p}&_pdhc_patient_org=1", ANALYSE)
+    assert _tags(asked) == [{"system": PATIENT_ORG_TAG_SYSTEM, "code": UNIT}]
+
+
+def test_asking_does_not_help_another_service(client):
+    p = str(uuid.uuid4())
+    _row(p)
+    [res] = _search(client, f"{p}&_pdhc_patient_org=1", DASH)
+    assert res == BODY
+
+
+def test_the_inventory_lists_the_patients_units_without_counts(client):
+    import app.api.stats as st
+    st._INVENTORY_CACHE.clear()
+    _row(str(uuid.uuid4()))
+    _row(str(uuid.uuid4()), unit=None)
+    body = client.get("/api/v1/concept-inventory?fresh=1").get_json()
+    st._INVENTORY_CACHE.clear()
+    assert body["clinics"] == [UNIT]

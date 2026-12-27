@@ -377,4 +377,10 @@ def concept_inventory():
                             if c["binding"] == b)
                      for b in ("plan_concept", "external_code", "unbound")},
         "k_min": k,
+        # Which care units the data belongs to (the patient's, never the
+        # performer's). Units only, no counts: a chooser needs to know what
+        # exists, and a count per unit would be a figure in its own right.
+        "clinics": sorted(o for (o,) in db.session.query(Obs.patient_org_guid)
+                          .filter(Obs.patient_org_guid.isnot(None))
+                          .distinct()),
     })), 200

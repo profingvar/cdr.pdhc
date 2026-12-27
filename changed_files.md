@@ -940,3 +940,8 @@ cdr_app/tests/test_record_writers_1064.py            # +2 test (bind från based
 
 - 2026-12-26: cdr_app/app/api/mirror.py (mirror keeps clinicians and clinics; patients named as performer never sent). Live on all four CDRs.
 - 2026-12-26: cdr_app/app/api/mirror.py: on cdr2 only system administrators read rows directly (`no_direct_read`). Live on all four CDRs.
+
+2026-12-27 patient clinic on request for analyse, clinics in the concept inventory (NOT deployed):
+- cdr_app/app/api/fhir_read.py
+- cdr_app/app/api/stats.py
+- cdr_app/tests/test_patient_org_tag_1061.py
