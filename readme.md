@@ -659,20 +659,16 @@ GET /api/v1/openehr/ehr/<patient_guid>/compositions      → all compositions fo
 
 Returns openEHR composition JSON.
 
-### 4.c Canonical query endpoints
+### 4.c Canonical query endpoints (not served)
 
-Direct access to the flat canonical tables:
-
-```
-GET /api/v1/canonical/health_observations?patient_guid=<guid>&metric=<metric>
-GET /api/v1/canonical/activities?patient_guid=<guid>&since=<iso-date>
-GET /api/v1/canonical/meals?patient_guid=<guid>
-GET /api/v1/canonical/daily_readiness?patient_guid=<guid>
-GET /api/v1/canonical/sessions?patient_guid=<guid>
-GET /api/v1/canonical/programs?patient_guid=<guid>
-```
-
-All support: `limit` (default 100, max 500), `offset`, `since`, `until`, `sort` (asc/desc).
+`/api/v1/canonical/*` is **not registered** in this codebase (checked
+2026-12-29, QC batch 2): no blueprint mounts it, so every such path answers
+404 (or the login redirect, for a browser without a session). Canonical
+values are read through the FHIR search surface instead
+(`GET /api/v1/fhir/<Type>?patient=...&code=...`, §4.a), whose rows carry
+`code_canonical`. The prefix is still named in the read-lockdown and mirror
+guards (`app/auth.py`, `app/api/mirror.py`) so that a future route under it
+starts out closed.
 
 ### 4.d Provenance query
 
@@ -995,7 +991,6 @@ FLASK_DEBUG=1
 | GET | `/api/v1/openehr/composition` | JWT / Service key | openEHR query |
 | GET | `/api/v1/openehr/composition/<guid>` | JWT / Service key | openEHR read |
 | GET | `/api/v1/openehr/ehr/<patient_guid>/compositions` | JWT / Service key | All compositions for patient |
-| GET | `/api/v1/canonical/<table>` | JWT / Service key | Canonical table query |
 | GET | `/api/v1/provenance/<ingest_raw_guid>` | JWT / Service key | Full provenance trace |
 | GET | `/api/v1/vectors/similar` | JWT / Service key | Similarity search (experimental) |
 | GET | `/api/v1/vectors/by-patient/<guid>` | JWT / Service key | Vectors for patient |

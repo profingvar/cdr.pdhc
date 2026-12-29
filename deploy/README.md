@@ -22,7 +22,7 @@ never reach a sibling (Rule 22).
 ```bash
 deploy/stamp.sh 3
 # wrote deploy/instances/cdr3/.env
-# next steps: fill secrets, SSO operator, nginx operator, ship tarball
+# next steps: fill secrets, SSO operator, nginx operator, git-only deploy
 ```
 
 ## Operator-owned steps (per platform-plan §3.2 / §3.3)
@@ -39,17 +39,32 @@ macmini console or in a CI pipeline.
    `cdr{N}.pdhc.se` proxying to `127.0.0.1:{APP_PORT}`. Same TLS chain
    as the rest of `pdhc.se`. After reload, verify with
    `curl -Iv https://cdr{N}.pdhc.se/healthz`.
-3. **Tarball deploy.** Build a release tarball locally (excluding
-   `venv/`, `.env`, `logs/`), `scp` to miserver, extract under
-   `/usr/local/www/cdr{N}.pdhc/releases/<ISO-UTC-timestamp>/`, drop
-   the stamped `.env` next to `docker-compose.yml`, repoint the
-   `current` symlink, then `docker compose -f .../current/cdr_app/docker-compose.yml up -d`.
+3. **Git-only deploy (INV-12, Martin 2026-12-29).** Every deploy to the
+   Mac mini goes `GitHub main → Mac mini`, nothing else: in the
+   instance's checkout run `git pull --ff-only`, then
+   `docker-compose up -d --build --no-deps <app>` for that instance's
+   app service. Never copy files, `scp` a tarball or extract a release
+   over a live checkout, and never force-push or stash to make the pull
+   succeed. The instance's `.env` (mode 600) stays next to
+   `docker-compose.yml` and is never in git; `.env.bak*` and `*.pre*`
+   copies are excluded by `.gitignore` and `.dockerignore`.
 4. **First DB password.** Compose creates the DB on first init using
    the `.env` password. **Do not change it later** — Postgres only
    reads `POSTGRES_PASSWORD` on first init; subsequent compose-up runs
    ignore changes (the silent killer documented in `CLAUDE.md` §9).
    If the password ever needs rotation, `ALTER USER ... WITH PASSWORD`
    via the trust-rule side door, then update `.env`.
+
+## Startup guard (DEBT-27, INV-04)
+
+Since QC batch 2 the app refuses to start unless the instance's `.env`
+has `AUTH_MODE=sso` (or no `AUTH_MODE`: the default is now `sso`), a
+real `FLASK_SECRET_KEY` (not empty, not `dev-secret` / `change-me`...)
+and a `DATABASE_URL` / `POSTGRES_PASSWORD` that is not empty and not
+`change-me-in-production`. Check all three on cdr1, cdr2 and cdr3 BEFORE
+pulling this change: a failing instance stops at boot with
+`refusing to start (INV-04 fail-closed): ...` in `docker logs`.
+`CDR_ENV=development` relaxes the guard and is for local machines only.
 
 ## Local-dev backwards compatibility
 
@@ -60,8 +75,9 @@ go to the new 9046/9045 pair (and 9146/9145, etc).
 
 ## Per-instance shared dir
 
-When the deploys land on miserver, each instance gets its own
-`shared/` directory next to `current` per CLAUDE.md §7:
+Historical (tarball era, superseded by the Git-only deploy above; the
+live layout on the Mac mini is unverified here). Each instance had its
+own `shared/` directory next to `current` per CLAUDE.md §7:
 ```
 /usr/local/www/cdr{N}.pdhc/
 ├── current -> releases/<ts>

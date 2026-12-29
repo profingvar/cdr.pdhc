@@ -945,3 +945,17 @@ cdr_app/tests/test_record_writers_1064.py            # +2 test (bind från based
 - cdr_app/app/api/fhir_read.py
 - cdr_app/app/api/stats.py
 - cdr_app/tests/test_patient_org_tag_1061.py
+
+2026-12-29 QC batch 2 hardening, DEBT-25/26/27 (branch fix/qc-batch2-cdr-hardening, NOT deployed):
+- cdr_app/app/__init__.py: AUTH_MODE defaults to sso; startup refuses AUTH_MODE=off, empty/placeholder FLASK_SECRET_KEY and empty/placeholder DATABASE_URL password unless TESTING or CDR_ENV=development; ProxyFix (one hop)
+- cdr_app/app/auth.py, cdr_app/app/api/auth.py: hmac.compare_digest for service keys; fhir_write_refusal(); login stores a relative next
+- cdr_app/app/routes/auth.py: safe_next() (same-origin only); callback rejects missing/empty state
+- cdr_app/app/api/fhir_read.py: X-Is-Admin / X-Org-Guids honoured only for service-key callers (search and /fhir/events)
+- cdr_app/app/api/fhir_write.py: FHIR POST/PUT/Bundle for write service keys and is_su_admin only
+- cdr_app/app/api/mirror.py: mirror target refuses every /api/v1/fhir/* write (register Condition writes excepted)
+- cdr_app/app/api/stats.py, cdr_app/app/templates/dashboard.html: recent-observations is SU-only and closed under CDR_READ_LOCKDOWN; the page says "Restricted to administrators."; fetch errors shown in words; "Observations" card counts the live table
+- cdr_app/app/static/css/pdhc.css: base font 15px, visible focus ring
+- cdr_app/app/templates/docs.html, readme.md, cdr_app/docs/01-technical-manual.md, deploy/README.md, deploy/stamp.sh: no /api/v1/canonical/*, Git-only deploys (INV-12), startup guard documented
+- .gitignore, .dockerignore (new), cdr_app/.dockerignore: .env.bak*, *.pre*
+- cdr_app/.env.example: 14 missing variables, TWOGATE removed
+- cdr_app/tests/conftest.py, test_clinical_read_role_944.py, six tests with gitleaks-flagged dummy keys; new cdr_app/tests/test_qc_cdr_hardening.py

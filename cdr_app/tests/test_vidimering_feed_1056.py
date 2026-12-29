@@ -27,7 +27,7 @@ from tests.test_fhir_write import clean_tables, fake_canon  # noqa: F401
 from tests.test_record_stage2_1054 import _keys  # noqa: F401  (autouse: record key)
 from tests.test_review_1044 import _isolate, clinical_app  # noqa: F401
 
-RECORD = {"X-Source-Service": "record.pdhc", "X-Service-Key": "test-record-key-1054"}
+RECORD = {"X-Source-Service": "record.pdhc", "X-Service-Key": "placeholder-c"}
 GATEWAY = {"X-Source-Service": "gateway.pdhc", "X-Service-Key": "test-gateway-key"}
 DASH = {"X-Source-Service": "dashboard.pdhc", "X-Service-Key": "test-dash-1044",
         "X-Access-Purpose": "care-delivery", "X-Is-Admin": "1",

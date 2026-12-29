@@ -20,7 +20,7 @@ from app.api.fhir_read import PATIENT_ORG_TAG_SYSTEM
 from app.models.history_guard import history_purge
 from app.models.resources import history_model, live_model
 
-RECORD_KEY = "test-record-key-1061"
+RECORD_KEY = "placeholder-a"
 RECORD = {"X-Source-Service": "record.pdhc", "X-Service-Key": RECORD_KEY,
           "X-Operator-User-Guid": "d0c70000-0000-4000-8000-000000001061"}
 DASH_KEY = "test-dash-1061"

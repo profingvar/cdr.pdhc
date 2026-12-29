@@ -63,9 +63,14 @@ def app():
                         "research_project_guids": projects,
                     }]}
         elif request.headers.get("X-Org-Guids"):
+            # DEBT-26: fhir_read no longer honours X-Org-Guids from a person,
+            # so the shim expresses the scope the way production does: one
+            # affiliation per care unit (auth.scope_org_guids).
             orgs = [o for o in request.headers["X-Org-Guids"].split(",") if o]
             blob = {"user_type": "professional", "is_su_admin": False,
-                    "effective_phases": ["analysis"], "organization_ids": orgs}
+                    "effective_phases": ["analysis"], "organization_ids": orgs,
+                    "affiliations": [{"affiliation_guid": f"aff-{o}",
+                                      "care_unit_guid": o} for o in orgs]}
         else:
             return None
         g.access_blob = blob

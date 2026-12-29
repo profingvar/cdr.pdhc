@@ -38,3 +38,9 @@ results/*/
 # R session history
 .Rhistory
 deploy/instances/
+
+# INV-12 / DEBT-27: hand-made backups of a live .env, and pre-change copies
+# (e.g. app.py.pre-fix), never belong in git or in an image.
+.env.bak*
+*.env.bak*
+*.pre*

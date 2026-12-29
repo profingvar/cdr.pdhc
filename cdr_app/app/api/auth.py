@@ -1,5 +1,6 @@
 """Service key authentication for inbound requests from gateways."""
 import functools
+import hmac
 import logging
 from flask import request, jsonify, current_app, g
 
@@ -55,7 +56,7 @@ def require_service_key(f):
                 source, config_key,
             )
             return jsonify({"error": "invalid service key"}), 403
-        if key != expected:
+        if not hmac.compare_digest(key.encode(), expected.encode()):
             return jsonify({"error": "invalid service key"}), 403
 
         g.source_service = source

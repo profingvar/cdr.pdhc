@@ -1,7 +1,7 @@
 """Dashboard stats API."""
 import re
 import time
-from flask import Blueprint, current_app, jsonify, request
+from flask import Blueprint, current_app, g, jsonify, request
 from app import db
 from app.models import IngestRaw, FhirResource, HealthObservation, DedupeRegistry
 from app.models.resources import RESOURCES, live_model
@@ -151,9 +151,22 @@ def recent_observations():
     monitoring feed (line data). Distinct from the clinical read surface
     (/api/v1/clinical/*): this is an operator view of what is arriving in
     this repository, ordered by ingest time. NOTE: it does NOT apply
-    spärr/org scoping — it is an operator monitor gated by the CDR's own
-    SSO login, not a care-delivery clinical read.
+    spärr/org scoping — it is an operator monitor, not a care-delivery
+    clinical read, which is why it is for system administrators only
+    (DEBT-25).
     """
+    # DEBT-25: this is row-level, unscoped line data (patient guids, values).
+    # A system administrator (a person, is_su_admin) only, and never on a
+    # read-locked CDR (CDR_READ_LOCKDOWN, the analysis repositories), whose
+    # rows are read through analyse.pdhc. No service reads this route, so a
+    # service blob (SU-equivalent by construction) is not admitted either.
+    blob = getattr(g, "access_blob", None) or {}
+    if current_app.config.get("CDR_READ_LOCKDOWN"):
+        return jsonify(error="restricted", message=(
+            "recent observations are not shown on a read-locked CDR")), 403
+    if not blob.get("is_su_admin") or blob.get("user_type") == "service":
+        return jsonify(error="restricted", message=(
+            "recent observations are restricted to administrators")), 403
     from app.api.clinical_read import resolve_display  # display via plan.pdhc
     limit = request.args.get("limit", 50, type=int) or 50
     limit = max(1, min(limit, 200))

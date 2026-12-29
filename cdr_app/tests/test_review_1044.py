@@ -1175,7 +1175,7 @@ def test_fhir_read_and_clinical_read_share_ONE_rule24_clause():
 
 # ── #1070 door 3: eps.pdhc reads the endorsement rows itself ─────────────
 
-EPS_KEY_1070 = "test-eps-endorsement-key-1070"
+EPS_KEY_1070 = "placeholder-g"
 EPS_1070 = {"X-Source-Service": "eps.pdhc", "X-Service-Key": EPS_KEY_1070}
 
 

@@ -3,9 +3,9 @@
 #
 # Per platform-plan execution §3.1.b, never runs sudo and never touches
 # the live server. The operator runs this locally to produce a `.env`
-# (and a small directory tree of bookkeeping files), then copies the
-# release tarball + .env to the macmini and brings the compose project
-# up under `/usr/local/www/cdrN.pdhc/`.
+# (and a small directory tree of bookkeeping files), places the .env
+# next to the instance's git checkout on the macmini and deploys it
+# Git-only (INV-12: git pull --ff-only, then compose up --build).
 #
 # Port plan (from execution-plan §3.1.c):
 #   CDR1: app=9046  db=9045   project=cdr_pdhc_1
@@ -135,10 +135,10 @@ echo "     and SSO_CLIENT_ID_CDR${N} / SSO_CLIENT_SECRET_CDR${N} in"
 echo "     sso.pdhc/.env (see platform-plan §3.2)"
 echo "  3. nginx operator action: add a server block for cdr${N}.pdhc.se"
 echo "     proxying to 127.0.0.1:${APP_PORT} (see platform-plan §3.3)"
-echo "  4. tarball this repo (without venv/.env), scp to miserver,"
-echo "     extract under /usr/local/www/cdr${N}.pdhc/releases/<ts>/,"
-echo "     drop \`.env\` next to docker-compose.yml, point \`current\`"
-echo "     symlink at the new release, then FIRST create the volume —"
-echo "     the compose declares it external (#1004) and will not create it:"
+echo "  4. Git-only deploy (INV-12): in the instance's checkout on the"
+echo "     Mac mini run \`git pull --ff-only\` (never copy files or scp a"
+echo "     tarball), drop \`.env\` (mode 600) next to docker-compose.yml,"
+echo "     then FIRST create the volume — the compose declares it external"
+echo "     (#1004) and will not create it:"
 echo "       docker volume create ${DB_VOLUME}"
-echo "     and only then run \`docker compose up -d\`"
+echo "     and only then run \`docker-compose up -d --build --no-deps <app>\`"

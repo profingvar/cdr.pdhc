@@ -8,6 +8,8 @@
   </div>
 </div>
 
+<p class="fetch-error" id="stats-error" role="status" hidden></p>
+
 <div class="dash-grid">
   <div class="dash-card">
     <i data-lucide="database"></i>
@@ -23,9 +25,9 @@
   </div>
   <div class="dash-card">
     <i data-lucide="activity"></i>
-    <h2>Health Observations</h2>
+    <h2>Observations</h2>
     <div class="count" id="cnt-canonical">—</div>
-    <p>Canonical records</p>
+    <p>Live observation rows</p>
   </div>
   <div class="dash-card">
     <i data-lucide="copy-check"></i>
@@ -46,6 +48,7 @@
 <div class="grid-2">
   <div class="card">
     <h2>Cambio Delivery</h2>
+    <p class="fetch-error" id="cambio-error" role="status" hidden></p>
     <div class="detail-grid" id="cambio-stats">
       <span class="detail-label">Pending</span><span class="detail-value" id="cambio-pending">—</span>
       <span class="detail-label">Delivered</span><span class="detail-value" id="cambio-delivered">—</span>
@@ -61,7 +64,6 @@
       <tr><td><code>POST /api/v1/ingest</code></td><td>Single ingest</td></tr>
       <tr><td><code>POST /api/v1/ingest/batch</code></td><td>Batch ingest (max 100)</td></tr>
       <tr><td><code>GET /api/v1/fhir/Observation</code></td><td>FHIR search</td></tr>
-      <tr><td><code>GET /api/v1/canonical/{table}</code></td><td>Canonical query</td></tr>
       <tr><td><code>GET /api/v1/cambio/status</code></td><td>Delivery status</td></tr>
     </table>
   </div>
@@ -84,7 +86,7 @@
       <thead>
         <tr><th>Received</th><th>Observation</th><th>Value</th><th>Patient</th><th>Source</th></tr>
       </thead>
-      <tbody id="obs-rows"><tr><td colspan="5" class="text-muted">Loading…</td></tr></tbody>
+      <tbody id="obs-rows" aria-live="polite"><tr><td colspan="5" class="text-muted">Loading…</td></tr></tbody>
     </table>
   </div>
 </div>
@@ -93,27 +95,49 @@
 
 {% block scripts %}
 <script>
+// A failed fetch says so, in words, instead of leaving "—" (QC polish).
+function fetchErrorText(r) {
+  if (!r) return 'Could not reach the server. Retrying shortly.';
+  if (r.status === 401 || r.status === 403) return 'Restricted to administrators.';
+  return 'Could not load (HTTP ' + r.status + ').';
+}
+function showError(id, text) {
+  const el = document.getElementById(id);
+  if (!el) return;
+  el.textContent = text || '';
+  el.hidden = !text;
+}
 async function loadStats() {
+  let r = null;
   try {
-    const r = await fetch('/api/v1/stats');
-    if (!r.ok) return;
+    r = await fetch('/api/v1/stats');
+    if (!r.ok) throw new Error('http');
     const d = await r.json();
     document.getElementById('cnt-raw').textContent = d.ingest_raw || 0;
     document.getElementById('cnt-fhir').textContent = d.fhir_resources || 0;
-    document.getElementById('cnt-canonical').textContent = d.health_observations || 0;
+    // `health_observations` counts a legacy table that is empty on every
+    // CDR; `observations` is the live table (#756).
+    document.getElementById('cnt-canonical').textContent = d.observations || 0;
     document.getElementById('cnt-dedup').textContent = d.dedupe_registry || 0;
     document.getElementById('cnt-patients').textContent = d.patients || 0;
-  } catch(e) {}
+    showError('stats-error', '');
+  } catch(e) {
+    showError('stats-error', 'Counts: ' + fetchErrorText(r && !r.ok ? r : null));
+  }
+  let r2 = null;
   try {
-    const r2 = await fetch('/api/v1/cambio/status');
-    if (!r2.ok) return;
+    r2 = await fetch('/api/v1/cambio/status');
+    if (!r2.ok) throw new Error('http');
     const c = await r2.json();
     document.getElementById('cambio-pending').textContent = c.pending || 0;
     document.getElementById('cambio-delivered').textContent = c.delivered || 0;
     document.getElementById('cambio-failed').textContent = c.failed || 0;
     document.getElementById('cambio-skipped').textContent = c.skipped || 0;
     document.getElementById('cambio-patients').textContent = c.patients_mapped || 0;
-  } catch(e) {}
+    showError('cambio-error', '');
+  } catch(e) {
+    showError('cambio-error', fetchErrorText(r2 && !r2.ok ? r2 : null));
+  }
 }
 loadStats();
 
@@ -126,15 +150,32 @@ function fmtTime(iso) {
   try { return new Date(iso).toLocaleString(); } catch(e) { return iso; }
 }
 function shortGuid(g) { return g ? g.slice(0, 8) : '—'; }
+// DEBT-25: the feed is for administrators only, and off on read-locked CDRs.
+// A 403 is an answer, not an error: say so once and stop polling.
+let obsRestricted = false;
+function obsMessage(text) {
+  const tb = document.getElementById('obs-rows');
+  if (tb) tb.innerHTML = '<tr><td colspan="5" class="text-muted">'
+                         + escapeHtml(text) + '</td></tr>';
+}
 async function loadRecentObs() {
+  if (obsRestricted) return;
+  let r = null;
   try {
-    const r = await fetch('/api/v1/recent-observations?limit=50');
-    if (!r.ok) return;
+    r = await fetch('/api/v1/recent-observations?limit=50');
+    if (r.status === 403) {
+      obsRestricted = true;
+      const cb = document.getElementById('obs-autorefresh');
+      if (cb) { cb.checked = false; cb.disabled = true; }
+      obsMessage('Restricted to administrators.');
+      return;
+    }
+    if (!r.ok) { obsMessage(fetchErrorText(r)); return; }
     const d = await r.json();
     const tb = document.getElementById('obs-rows');
     if (!tb) return;
     if (!d.items || !d.items.length) {
-      tb.innerHTML = '<tr><td colspan="5" class="text-muted">No observations yet</td></tr>';
+      obsMessage('No observations yet');
       return;
     }
     tb.innerHTML = d.items.map(o => {
@@ -147,12 +188,14 @@ async function loadRecentObs() {
            + '<td><code>' + shortGuid(o.patient_guid) + '</code></td>'
            + '<td>' + escapeHtml(o.source || '—') + '</td></tr>';
     }).join('');
-  } catch(e) {}
+  } catch(e) {
+    obsMessage(fetchErrorText(null));
+  }
 }
 loadRecentObs();
 setInterval(() => {
   const cb = document.getElementById('obs-autorefresh');
-  if (cb && cb.checked) loadRecentObs();
+  if (cb && cb.checked && !obsRestricted) loadRecentObs();
 }, 10000);
 </script>
 {% endblock %}

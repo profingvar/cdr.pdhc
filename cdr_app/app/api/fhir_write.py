@@ -41,7 +41,7 @@ from app.services.canonicalisation import (
     record_plan_miss,
     record_whole_system_accept,
 )
-from app.auth import whole_system_assertion_refused_for
+from app.auth import fhir_write_refusal, whole_system_assertion_refused_for
 from app.services.plan_client import PlanClient
 from app.services.resource_writer import (
     EtagMismatch,
@@ -59,6 +59,16 @@ log = logging.getLogger(__name__)
 
 
 bp = Blueprint("fhir_write", __name__)
+
+
+@bp.before_request
+def _only_services_and_su_write():
+    """DEBT-26: every route on this blueprint writes. A regular SSO user gets
+    403 here, before any body is read (auth.fhir_write_refusal)."""
+    reason = fhir_write_refusal()
+    if reason:
+        return jsonify(_operation_outcome("error", "forbidden", reason)), 403
+    return None
 
 
 # ---------------------------------------------------------------------------

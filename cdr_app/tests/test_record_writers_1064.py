@@ -29,13 +29,13 @@ from app.models.resources import history_model, live_model
 from tests.test_fhir_write import clean_tables, fake_canon  # noqa: F401
 from tests.test_review_1044 import _isolate  # noqa: F401
 
-RECORD_KEY = "test-record-key-1064"
+RECORD_KEY = "placeholder-d"
 DASH_WRITE_KEY = "test-dashboard-journal-write-1064"
 DASH_READ_KEY = "test-dashboard-read-1064"
 RECORD = {"X-Source-Service": "record.pdhc", "X-Service-Key": RECORD_KEY}
 DASH = {"X-Source-Service": "dashboard.pdhc", "X-Service-Key": DASH_WRITE_KEY}
 SIM = {"X-Source-Service": "sim.pdhc", "X-Service-Key": "test-sim-key"}
-ICD11 = {"X-Source-Service": "icd11.pdhc", "X-Service-Key": "test-icd11-key-1064"}
+ICD11 = {"X-Source-Service": "icd11.pdhc", "X-Service-Key": "placeholder-e"}
 DOCTOR = "d0c70000-0000-4000-8000-000000001064"
 UNIT = "aaaaaaaa-0000-4000-8000-00000000000a"
 P = lambda: str(uuid.uuid4())   # noqa: E731
@@ -46,7 +46,7 @@ def _keys(app, monkeypatch):
     monkeypatch.setitem(app.config, "RECORD_PDHC_SERVICE_KEY", RECORD_KEY)
     monkeypatch.setitem(app.config, "DASHBOARD_JOURNAL_WRITE_KEY", DASH_WRITE_KEY)
     monkeypatch.setitem(app.config, "DASHBOARD_PDHC_SERVICE_KEY", DASH_READ_KEY)
-    monkeypatch.setitem(app.config, "ICD11_PDHC_SERVICE_KEY", "test-icd11-key-1064")
+    monkeypatch.setitem(app.config, "ICD11_PDHC_SERVICE_KEY", "placeholder-e")
 
 
 @pytest.fixture(autouse=True)
@@ -118,9 +118,9 @@ def test_writer_map_and_journal_sources():
 
 def test_create_app_reads_the_dashboard_write_key(monkeypatch):
     from app import create_app
-    monkeypatch.setenv("DASHBOARD_JOURNAL_WRITE_KEY", "from-env-1064")
+    monkeypatch.setenv("DASHBOARD_JOURNAL_WRITE_KEY", "placeholder-f")
     a = create_app({"TESTING": True, "SQLALCHEMY_DATABASE_URI": "sqlite:///:memory:"})
-    assert a.config["DASHBOARD_JOURNAL_WRITE_KEY"] == "from-env-1064"
+    assert a.config["DASHBOARD_JOURNAL_WRITE_KEY"] == "placeholder-f"
 
 
 # --- each writer with its own key ------------------------------------------

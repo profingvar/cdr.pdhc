@@ -1,7 +1,10 @@
 """cdr.pdhc — Clinical Data Repository for the PDHC platform."""
 import os
 import logging
+from urllib.parse import urlsplit
+
 from flask import Flask
+from werkzeug.middleware.proxy_fix import ProxyFix
 from flask_sqlalchemy import SQLAlchemy
 from flask_migrate import Migrate
 
@@ -14,11 +17,13 @@ logger = logging.getLogger(__name__)
 def create_app(config_override=None):
     app = Flask(__name__)
 
-    app.config["SQLALCHEMY_DATABASE_URI"] = os.environ.get(
-        "DATABASE_URL", "postgresql+psycopg2://cdr_user:change-me-in-production@localhost:9047/cdr_db"
-    )
+    # DEBT-27 / INV-04: no credential fallbacks. An unset DATABASE_URL or
+    # FLASK_SECRET_KEY stays empty here and _refuse_insecure_config() below
+    # stops the app outside testing/development, instead of booting on a
+    # well-known placeholder.
+    app.config["SQLALCHEMY_DATABASE_URI"] = os.environ.get("DATABASE_URL", "")
     app.config["SQLALCHEMY_TRACK_MODIFICATIONS"] = False
-    app.config["SECRET_KEY"] = os.environ.get("FLASK_SECRET_KEY", "dev-secret")
+    app.config["SECRET_KEY"] = os.environ.get("FLASK_SECRET_KEY", "")
 
     # Cambio sandbox config
     app.config["CAMBIO_DELIVERY_ENABLED"] = os.environ.get("CAMBIO_DELIVERY_ENABLED", "false").lower() == "true"
@@ -33,7 +38,10 @@ def create_app(config_override=None):
     app.config["CAMBIO_ORG_ID"] = os.environ.get("CAMBIO_ORG_ID", "")
 
     # SSO config
-    app.config["AUTH_MODE"] = os.environ.get("AUTH_MODE", "off")
+    # DEBT-27 / INV-04: fail closed. Unset means SSO; "off" (a dev SU user
+    # for every request) is refused outside testing/development below.
+    app.config["AUTH_MODE"] = (os.environ.get("AUTH_MODE", "").strip().lower()
+                               or "sso")
     app.config["SSO_BASE_URL"] = os.environ.get("SSO_BASE_URL", "")
     app.config["SSO_CLIENT_ID"] = os.environ.get("SSO_CLIENT_ID", "")
     app.config["SSO_CLIENT_SECRET"] = os.environ.get("SSO_CLIENT_SECRET", "")
@@ -145,8 +153,25 @@ def create_app(config_override=None):
     app.config["MIRROR_SOURCE_KEY"] = os.environ.get("MIRROR_SOURCE_KEY", "")
     app.config["MIRROR_TARGET_KEY"] = os.environ.get("MIRROR_TARGET_KEY", "")
 
+    # CDR_ENV: "production" unless set. Only "development" / "testing" relax
+    # the startup guard below (local runs without SSO or a real secret).
+    app.config["CDR_ENV"] = (os.environ.get("CDR_ENV", "").strip().lower()
+                             or "production")
+
     if config_override:
         app.config.update(config_override)
+
+    _refuse_insecure_config(app)
+    if not app.config.get("SECRET_KEY"):
+        # Only reachable in testing/development (the guard above refused
+        # everywhere else): a random per-process key, never a known string.
+        import secrets
+        app.config["SECRET_KEY"] = secrets.token_hex(32)
+
+    # nginx terminates TLS and proxies to gunicorn on 127.0.0.1: trust ONE
+    # proxy hop for the client address, scheme and host, so url_for(...,
+    # _external=True) and redirects say https://<public host>.
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
     from .api.mirror import bp as mirror_bp, check_roles as check_mirror_roles
     check_mirror_roles(app)
@@ -217,6 +242,54 @@ def create_app(config_override=None):
         _start_delivery_scheduler(app)
 
     return app
+
+
+#: Values that are known, published placeholders, never real secrets.
+_PLACEHOLDER_SECRETS = frozenset({
+    "", "dev", "dev-secret", "secret", "changeme", "change-me",
+    "change-me-in-production", "changeit", "please-change", "replace-me",
+    "test", "password", "xxx",
+})
+
+
+def _is_placeholder(value) -> bool:
+    v = (value or "").strip().lower()
+    return v in _PLACEHOLDER_SECRETS or v.startswith("change-me")
+
+
+def _refuse_insecure_config(app) -> None:
+    """DEBT-27 / INV-04: refuse to start on an insecure configuration.
+
+    Outside testing (``TESTING``) and development (``CDR_ENV=development`` or
+    ``testing``) the app will not run with AUTH_MODE=off, an empty or
+    placeholder FLASK_SECRET_KEY, or a DATABASE_URL that is empty or carries
+    an empty or placeholder password. Raising here stops gunicorn from
+    booting, which is the fail-closed direction: a CDR that cannot start is
+    visible; one that runs with every visitor as SU is not.
+    """
+    if app.config.get("TESTING") or app.config.get("CDR_ENV") in (
+            "development", "testing"):
+        return
+    problems = []
+    mode = app.config.get("AUTH_MODE")
+    if mode not in ("sso",):
+        problems.append(f"AUTH_MODE={mode!r} (only 'sso' outside development)")
+    if _is_placeholder(app.config.get("SECRET_KEY")):
+        problems.append("FLASK_SECRET_KEY is empty or a placeholder")
+    uri = app.config.get("SQLALCHEMY_DATABASE_URI") or ""
+    if not uri:
+        problems.append("DATABASE_URL is unset")
+    elif not uri.startswith("sqlite"):
+        try:
+            password = urlsplit(uri).password
+        except ValueError:
+            password = None
+        if _is_placeholder(password):
+            problems.append("DATABASE_URL has an empty or placeholder password")
+    if problems:
+        raise RuntimeError(
+            "refusing to start (INV-04 fail-closed): " + "; ".join(problems)
+            + ". Set CDR_ENV=development only for a local, non-production run.")
 
 
 def _start_delivery_scheduler(app):

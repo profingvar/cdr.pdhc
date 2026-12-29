@@ -6,6 +6,7 @@ AUTH_MODE=sso  → OAuth against sso.pdhc (admin-only, analysis phase).
 from __future__ import annotations
 
 import hashlib
+import hmac
 import logging
 from types import SimpleNamespace
 from typing import Optional
@@ -168,9 +169,9 @@ def _public_path(path: str) -> bool:
     )
 
 
-# Service-key auth: trusted sibling services may write FHIR via
-# /api/v1/fhir/* and read via /api/v1/canonical/* without an SSO
-# session. Header pair: X-Source-Service + X-Service-Key.
+# Service-key auth: trusted sibling services may write and read FHIR via
+# /api/v1/fhir/* without an SSO session (/api/v1/canonical/* is not served).
+# Header pair: X-Source-Service + X-Service-Key.
 KNOWN_FHIR_SERVICES = {
     "sim.pdhc":       "SIM_PDHC_SERVICE_KEY",
     "dashboard.pdhc": "DASHBOARD_PDHC_SERVICE_KEY",
@@ -277,7 +278,8 @@ def _service_key_outcome(app):
     if not cfg_var:
         return False
     expected = app.config.get(cfg_var, "")
-    if not expected or key != expected:
+    # DEBT-27: constant-time comparison, so a key cannot be guessed by timing.
+    if not expected or not hmac.compare_digest(key.encode(), expected.encode()):
         return False
     prefixes = SERVICE_PATH_PREFIXES.get(source)
     if prefixes is not None and not request.path.startswith(prefixes):
@@ -628,6 +630,25 @@ def _service_blob(source_service: str) -> dict:
     }
 
 
+def fhir_write_refusal() -> Optional[str]:
+    """DEBT-26: who may use the generic FHIR write surface (POST /<Type>,
+    PUT /<Type>/<guid>, POST /Bundle).
+
+    Only (a) a caller authenticated by a valid WRITE service key (the loader
+    has already refused read-only keys with 403, #760, and set
+    ``g.source_service``), or (b) a person who is ``is_su_admin``. An ordinary
+    SSO analysis user is refused: the analysis phase grants reading, not
+    writing clinical data. Returns None when allowed, else the reason.
+    """
+    blob = getattr(g, "access_blob", None) or {}
+    if getattr(g, "source_service", None) and blob.get("user_type") == "service":
+        return None
+    if blob.get("is_su_admin"):
+        return None
+    return ("FHIR writes are restricted to authenticated services and "
+            "system administrators")
+
+
 def install_request_loader(app):
     @app.before_request
     def _loader():
@@ -652,12 +673,12 @@ def install_request_loader(app):
             return None
         token = session.get("sso_token")
         if not token:
-            session["sso_next"] = request.url
+            session["sso_next"] = request.full_path.rstrip("?")
             return redirect(url_for("auth.login"))
         blob = validate_sso_token(token)
         if not blob:
             session.clear()
-            session["sso_next"] = request.url
+            session["sso_next"] = request.full_path.rstrip("?")
             return redirect(url_for("auth.login"))
         session["access_blob"] = blob
         # Ticket #52 / SSO #43: forced password reset — bounce to SSO's

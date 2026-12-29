@@ -1,0 +1,18 @@
+# The image is built from cdr_app/ (cdr_app/.dockerignore applies there).
+# This file covers a build run from the repository root.
+.git/
+**/venv/
+**/.venv/
+**/__pycache__/
+**/*.pyc
+**/.env
+**/.env.*
+!**/.env.example
+**/.env.bak*
+**/*.pre*
+**/logs/
+**/*.log
+**/*.pid
+**/.pytest_cache/
+deploy/instances/
+results/

@@ -7,7 +7,10 @@ from sqlalchemy.pool import StaticPool
 
 from app import create_app
 
-BASE = {"TESTING": True, "SQLALCHEMY_DATABASE_URI": "sqlite:///:memory:",
+# AUTH_MODE pinned: its default is "sso" since DEBT-27, which would answer the
+# 404 probe below with a login redirect before routing is reached.
+BASE = {"TESTING": True, "AUTH_MODE": "off",
+        "SQLALCHEMY_DATABASE_URI": "sqlite:///:memory:",
         "SQLALCHEMY_ENGINE_OPTIONS": {"connect_args": {"check_same_thread": False},
                                       "poolclass": StaticPool}}
 

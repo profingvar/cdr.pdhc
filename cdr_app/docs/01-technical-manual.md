@@ -618,10 +618,34 @@ SSO logout takes effect immediately). Access requires the analysis phase gate
 session phases. `flask create-su` bootstraps an SU. `AUTH_MODE=off` (local
 dev only) loads a dev SU blob.
 
+**Fail closed at startup (DEBT-27, INV-04).** `AUTH_MODE` defaults to `sso`.
+Unless `CDR_ENV=development` (or `testing`) the app refuses to start with
+`AUTH_MODE=off`, an empty or placeholder `FLASK_SECRET_KEY` (`dev-secret`,
+`change-me`, ...), or a `DATABASE_URL` that is unset or carries an empty or
+placeholder password. Login keeps `?next=` to a same-origin path and rejects
+a callback whose OAuth `state` is missing, empty or different. Service keys
+are compared in constant time (`hmac.compare_digest`). `ProxyFix` trusts one
+proxy hop (nginx) for client address, scheme and host.
+
 **Org scoping (Rule 24):** non-admin reads are filtered to the operator's
-Zone-1 care-unit guids — `affiliations[].care_unit_guid`, with a dual-read
-fallback to the legacy `organization_ids` (M0 #416). Admins (`is_su_admin`)
-see all.
+Zone-1 care-unit guids — `affiliations[].care_unit_guid` only (the legacy
+`organization_ids` fallback was removed 2026-11-14). Admins (`is_su_admin`)
+see all. The `X-Is-Admin` / `X-Org-Guids` headers are honoured on the FHIR
+read surface and `/fhir/events` **only** for a caller authenticated by a
+valid service key; from a person (SSO session) they are ignored (DEBT-26).
+
+**FHIR writes (DEBT-26).** `POST /api/v1/fhir/<Type>`, `PUT
+/api/v1/fhir/<Type>/<guid>` and `POST /api/v1/fhir/Bundle` admit a valid
+write service key or a person with `is_su_admin`. An ordinary SSO analysis
+user gets 403. On a mirror target (`MIRROR_TARGET_KEY` set, cdr2) every
+write to `/api/v1/fhir/*`, `/api/v1/canonical/*` and `/api/v1/ingest*` is
+refused `mirror_only`, except Condition writes by the register services
+(`icd11.pdhc`, `eps.pdhc`).
+
+**Recent observations (DEBT-25).** `GET /api/v1/recent-observations` (the
+front page's monitor) answers only a person with `is_su_admin`, and nobody
+when `CDR_READ_LOCKDOWN` is true. The page shows "Restricted to
+administrators." on 403.
 
 ### 5.4 Analysis consent / spärr filtering (#422)
 
@@ -736,11 +760,19 @@ to read the body cross-origin and drive the real status/DB dots.
 
 | Variable | Purpose |
 |----------|---------|
-| `DATABASE_URL` | PostgreSQL connection string (default port 9047) |
-| `AUTH_MODE` | `off` (dev) or `sso` (production) |
+| `DATABASE_URL` | PostgreSQL connection string. **Required**; no default (DEBT-27) |
+| `FLASK_SECRET_KEY` | Session signing key. **Required**; empty or a placeholder stops startup |
+| `CDR_ENV` | Unset = production. `development` / `testing` relax the startup guard (local only) |
+| `AUTH_MODE` | `sso` (default) or `off` (refused unless `CDR_ENV=development`) |
+| `SESSION_COOKIE_SECURE` | Unset = Secure whenever `AUTH_MODE` is not `off` (#816) |
+| `CDR_CLINICAL_READ` | `true` (default) on cdr1, `false` on cdr2/cdr3 (#944) |
+| `CDR_INSTANCE` | Compose prefix and grant name; unset on cdr1, `cdr_pdhc_2` / `cdr_pdhc_3` |
+| `MIRROR_SOURCE_KEY` / `MIRROR_TARGET_KEY` | Pseudonymised mirror; source on cdr1, target on cdr2 |
+| `ICD11_PDHC_SERVICE_KEY` / `EPS_PDHC_SERVICE_KEY` / `EPS_RECORD_WRITE_KEY` | icd11 Condition writes; eps reads; eps record writes |
+| `MAPPING_VERSION` | Optional; stamped on FHIR writes |
 | `SSO_BASE_URL` / `SSO_CLIENT_ID` / `SSO_CLIENT_SECRET` / `SSO_CALLBACK_URL` | SSO validation |
 | `CDR_READ_LOCKDOWN` | `false` on CDR 1, `true` on CDR 2–5 (#293) |
-| `GATEWAY_PDHC_SERVICE_KEY` / `TWOGATE_PDHC_SERVICE_KEY` / `SIM_PDHC_SERVICE_KEY` | Ingest service keys |
+| `GATEWAY_PDHC_SERVICE_KEY` / `SIM_PDHC_SERVICE_KEY` | Ingest service keys (`TWOGATE_PDHC_SERVICE_KEY` is no longer read, #732) |
 | `DASHBOARD_PDHC_SERVICE_KEY` / `ANALYSE_PDHC_SERVICE_KEY` | Read/analyse service keys |
 | `RECORD_PDHC_SERVICE_KEY` | record.pdhc (#1054): FHIR reads (read-only, lab-report export). No longer a write key (#1064 step 6). **cdr1 only** (D1); empty admits nobody |
 | `DASHBOARD_JOURNAL_WRITE_KEY` | dashboard.pdhc (#1064): the only writer through `/api/v1/record` (§5.2c). **cdr1 only** (D1); empty admits nobody |

@@ -150,6 +150,7 @@ _MIRRORED = re.compile(r"/api/v1/(fhir|canonical)/(Observation|Patient|Condition
 #: their access to Condition; once it has moved, their keys are removed there
 #: and this admits nobody.
 REGISTER_SERVICES = frozenset({"icd11.pdhc", "eps.pdhc"})
+_WRITE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
 def guard_mirrored_rows():
@@ -174,9 +175,15 @@ def guard_mirrored_rows():
     if (mirrored and mirrored.group(2).lower() == "condition"
             and getattr(g, "source_service", None) in REGISTER_SERVICES):
         return None
-    if method in ("POST", "PUT") and (
+    # DEBT-26: EVERY write to a FHIR resource type is refused here, not only
+    # Patient/Observation/Condition/Bundle: an AllergyIntolerance or Flag
+    # written straight to the target would sit beside pseudonymised patients
+    # with nothing to say it was not mirrored. The register's Condition writes
+    # (REGISTER_SERVICES) were let through above.
+    if method in _WRITE_METHODS and (
             path.startswith("/api/v1/ingest") or mirrored
-            or path == "/api/v1/fhir/Bundle"):
+            or path.startswith("/api/v1/fhir/")
+            or path.startswith("/api/v1/canonical/")):
         return jsonify(error="mirror_only", message=(
             "this CDR takes patients, measurements and diagnoses from "
             "the mirror only")), 403

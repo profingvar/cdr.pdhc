@@ -28,7 +28,7 @@ from app.models.resources import _HISTORY_MODELS, RESOURCES, history_model, live
 from tests.test_fhir_write import clean_tables, fake_canon  # noqa: F401
 from tests.test_review_1044 import _isolate  # noqa: F401
 
-RECORD_KEY = "test-record-key-1054"
+RECORD_KEY = "placeholder-c"
 RECORD = {"X-Source-Service": "record.pdhc", "X-Service-Key": RECORD_KEY}
 #: #1064 step 6: the door's only writer (the journal moved to dashboard.pdhc)
 JOURNAL_KEY = "test-dashboard-journal-write-1054"

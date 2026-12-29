@@ -1,7 +1,10 @@
 """SSO auth routes — mirrors rosetta.pdhc pattern."""
 from __future__ import annotations
 
+import hmac
 import uuid
+from urllib.parse import urlsplit
+
 import requests as http_requests
 from flask import Blueprint, current_app, request, redirect, url_for, session, flash, render_template_string
 from app.auth import initiate_sso_login, validate_sso_token, has_analysis_access, _upsert_local_user
@@ -9,11 +12,39 @@ from app.auth import initiate_sso_login, validate_sso_token, has_analysis_access
 bp = Blueprint("auth", __name__, url_prefix="/auth")
 
 
+def safe_next(url) -> str:
+    """DEBT-27: where to go after login, never off this site.
+
+    Only a same-origin path is kept: "/x?y". An absolute URL is accepted only
+    when its host is this request's host (older sessions stored request.url),
+    and is reduced to its path. Anything else ("https://evil", "//evil",
+    "/\\evil", "javascript:...") becomes "/".
+    """
+    if not url or not isinstance(url, str):
+        return "/"
+    url = url.strip()
+    if any(c in url for c in "\\\r\n\t") or any(ord(c) < 32 for c in url):
+        return "/"
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return "/"
+    if parts.scheme or parts.netloc:
+        if (parts.scheme not in ("http", "https")
+                or parts.netloc.lower() != (request.host or "").lower()):
+            return "/"
+    path = parts.path or "/"
+    if not path.startswith("/") or path.startswith("//"):
+        return "/"
+    return path + (f"?{parts.query}" if parts.query else "")
+
+
 @bp.get("/login")
 def login():
     if current_app.config.get("AUTH_MODE", "off") == "off":
         return redirect("/")
-    next_url = request.args.get("next") or session.pop("sso_next", None) or "/"
+    next_url = safe_next(request.args.get("next")
+                         or session.pop("sso_next", None) or "/")
     state = str(uuid.uuid4())
     session["sso_state"] = state
     session["sso_next"] = next_url
@@ -30,7 +61,10 @@ def callback():
         flash("No token received from SSO.", "danger")
         return redirect(url_for("auth.login"))
     expected = session.pop("sso_state", None)
-    if state != expected:
+    # DEBT-27: a missing or empty state on EITHER side is a failure; before,
+    # no state in the session matched no state in the URL (None == None).
+    if not state or not expected or not hmac.compare_digest(
+            state.encode(), expected.encode()):
         flash("Invalid state.", "danger")
         return redirect(url_for("auth.login"))
     blob = validate_sso_token(token)
@@ -44,7 +78,7 @@ def callback():
     session["sso_token"] = token
     session["access_blob"] = blob
     session.permanent = True
-    next_url = session.pop("sso_next", "/")
+    next_url = safe_next(session.pop("sso_next", "/"))
     return redirect(next_url)
 
 

@@ -20,7 +20,7 @@ from tests.test_review_1044 import (  # noqa: F401 -- fixtures and helpers
 Obs = live_model("Observation")
 NOBODY = str(uuid.uuid4())
 DOCTOR = "d0c70000-0000-4000-8000-000000001059"
-RECORD_KEY = "test-record-key-1059"
+RECORD_KEY = "placeholder-b"
 RECORD = {"X-Source-Service": "record.pdhc", "X-Service-Key": RECORD_KEY,
           "X-Operator-User-Guid": DOCTOR, "X-Patient-Org-Guid": UNIT_A,
           "X-Operator-User-Role": "doctor"}

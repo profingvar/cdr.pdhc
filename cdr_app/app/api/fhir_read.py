@@ -151,6 +151,22 @@ def _operation_outcome(severity: str, code: str, text: str) -> dict:
     }
 
 
+def _service_scope_headers() -> tuple[bool, list[str]]:
+    """``(X-Is-Admin == "1", X-Org-Guids)`` -- but only when THIS request was
+    authenticated by a valid service key (auth._service_key_outcome sets
+    ``g.source_service`` and the loader a ``user_type == "service"`` blob).
+    For anyone else, including every SSO user, ``(False, [])``: DEBT-26, the
+    headers are caller-controlled and must never widen a person's scope."""
+    blob = getattr(g, "access_blob", None) or {}
+    if not (getattr(g, "source_service", None)
+            and blob.get("user_type") == "service"):
+        return False, []
+    is_admin = request.headers.get("X-Is-Admin") == "1"
+    orgs = [s.strip() for s in request.headers.get("X-Org-Guids", "").split(",")
+            if s.strip()]
+    return is_admin, orgs
+
+
 def _org_filter(query, Live, *, request_args=None):
     """Apply Rule 24 org-scoping.
 
@@ -159,8 +175,9 @@ def _org_filter(query, Live, *, request_args=None):
         - ``is_su_admin = True``  → bypass scoping (admin sees all).
         - ``affiliations[].care_unit_guid`` → scope to that set (the legacy
           ``organization_ids`` is no longer read, 2026-11-14).
-    Legacy ``X-Is-Admin`` / ``X-Org-Guids`` headers are still honoured
-    as a fallback for local-dev callers and the older test fixtures.
+    The legacy ``X-Is-Admin`` / ``X-Org-Guids`` headers are honoured ONLY
+    for a caller authenticated by a valid service key (DEBT-26). For a
+    person (SSO session) they are ignored: a browser can send any header.
     """
     blob = getattr(g, "access_blob", None) or {}
     if blob.get("is_su_admin"):
@@ -185,14 +202,14 @@ def _org_filter(query, Live, *, request_args=None):
     if org_ids:
         return query.filter(patient_scope_clause(Live, org_ids))
 
-    # Legacy header path. Same column, same reason: X-Org-Guids carries the
-    # caller's care units, which is the patient-org question.
-    if request.headers.get("X-Is-Admin") == "1":
+    # Legacy header path, service-key callers only (DEBT-26). Same column,
+    # same reason: X-Org-Guids carries the caller's care units, which is the
+    # patient-org question.
+    hdr_admin, hdr_orgs = _service_scope_headers()
+    if hdr_admin:
         return query
-    org_guids_hdr = request.headers.get("X-Org-Guids", "").strip()
-    if org_guids_hdr:
-        orgs = [s.strip() for s in org_guids_hdr.split(",") if s.strip()]
-        return query.filter(patient_scope_clause(Live, orgs))
+    if hdr_orgs:
+        return query.filter(patient_scope_clause(Live, hdr_orgs))
 
     # Nothing to scope by — non-admin user with no orgs sees nothing.
     # Fail closed, on the same column the two branches above scope by.
@@ -891,13 +908,9 @@ def events():
         q = q.filter(ChangeFeed.resource_type == type_filter)
 
     blob = getattr(g, "access_blob", None) or {}
-    if not blob.get("is_su_admin") and request.headers.get("X-Is-Admin") != "1":
-        org_ids = scope_org_guids(blob)  # M0 #416: Zone-1 affiliations scope
-        if not org_ids:
-            org_ids = [
-                s.strip() for s in request.headers.get("X-Org-Guids", "").split(",")
-                if s.strip()
-            ]
+    hdr_admin, hdr_orgs = _service_scope_headers()   # DEBT-26: services only
+    if not blob.get("is_su_admin") and not hdr_admin:
+        org_ids = scope_org_guids(blob) or hdr_orgs  # M0 #416: Zone-1 scope
         if org_ids:
             q = q.filter(ChangeFeed.org_guid.in_(org_ids))
         else:
