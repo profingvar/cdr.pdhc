@@ -1,9 +1,7 @@
 # Common Pseudonymised CDR Format — v1.0
 
-Status: **v1.0, Phase 1a (cdr.pdhc side).** Written 2026-12-30. The
-mirror.pdhc side (computing and sending the new fields) is Phase 1b and is
-**not done yet**; until it is, mirrored patients carry none of the new fields
-and every reader must treat them as absent (see §4, fail-closed).
+Status: **v1.0 — Live across `cdr.pdhc`, `mirror.pdhc` (`RULES = 4`), `sim.pdhc`, and `analyse.pdhc` (2026-12-30).**
+Every reader still treats missing optional fields fail-closed (see §4).
 
 Source plan: `pdhc-knowledge/architecture/analyse-renovation-plan.md` §1–2.
 Code: `app/services/pseudonymised_format.py`, `app/api/mirror.py`
@@ -137,7 +135,8 @@ the existing purpose check (`X-Access-Purpose`) on mirror targets.
 `X-Service-Key` = `MIRROR_TARGET_KEY`:
 
 ```json
-{"patients": [{"guid": "…", "version_id": 3, "mapping_version": "4",
+{"patients": [{"guid": "…", "version_id": 3,
+               "mapping_version": "mirror-4-a1b2c3d4-c0100",
                "gender": "female", "birth_year": 1984, "birth_month": 7,
                "consent_flags": {…}, "federation_token": "…"}],
  "observations": [], "conditions": []}
@@ -146,8 +145,9 @@ the existing purpose check (`X-Access-Purpose`) on mirror targets.
 ### 5.2 Mirror source (cdr1)
 
 `POST /api/v1/mirror/source/fetch` is **unchanged** in v1.0: it still sends
-`gender` and `birth_year` only. Sending `birth_month` from cdr1 and the
-consent flags from eps is mirror.pdhc's Phase 1b.
+`gender` and `birth_year` only. `mirror.pdhc` (`RULES = 4`) derives
+`consent_flags` from `eps.pdhc.se` and passes `birth_month` /
+`federation_token` when present from the source.
 
 ### 5.3 Generic FHIR write
 
