@@ -221,3 +221,30 @@ def test_fhir_view_type_filter(client, wired):
     _obs(p, ORG_IN, datetime(2026, 1, 1, tzinfo=timezone.utc), 5.0)
     r = client.get(f"/external/v1/patients/{p}/$everything?_type=Condition", headers=H)
     assert r.get_json()["total"] == 0
+
+
+@pytest.mark.parametrize("canonical,raw", [
+    ("urn:pdhc:concept/00000000-0000-4000-8000-00000000c101", {}),
+    ("x", {"code": {"coding": [{"system": "https://plan.pdhc.se/concepts",
+                                "code": "00000000-0000-4000-8000-00000000C101"}]}}),
+    ("x", {"code": {"coding": [{"system": "http://loinc.org", "code": "34109-9"}]}}),
+    ("x", {"category": [{"coding": [{"code": "clinical-note"}]}]}),
+])
+def test_a_clinical_note_never_leaves_through_this_door(client, wired, canonical, raw):
+    """T-0013: a note is free text, so neither view returns it at all."""
+    p = str(uuid.uuid4())
+    kept = _obs(p, ORG_IN, datetime(2026, 1, 4, tzinfo=timezone.utc), 7.5)
+    M = live_model("Observation")
+    note = M(guid=str(uuid.uuid4()), patient_guid=p, patient_org_guid=ORG_IN,
+             code_canonical=canonical, value_string="Hemlig anteckning",
+             effective_at=datetime(2026, 1, 1, tzinfo=timezone.utc),
+             raw_json={"resourceType": "Observation", "status": "final",
+                       "valueString": "Hemlig anteckning", **raw})
+    db.session.add(note)
+    db.session.commit()
+    r = client.get(f"/external/v1/patients/{p}", headers=H)
+    assert [x["guid"] for x in r.get_json()["datapoints"]] == [kept]
+    f = client.get(f"/external/v1/patients/{p}/$everything", headers=H)
+    assert [e["resource"]["id"] for e in f.get_json()["entry"]] == [kept]
+    for body in (r, f):
+        assert "Hemlig" not in body.get_data(as_text=True) and note.guid not in body.get_data(as_text=True)

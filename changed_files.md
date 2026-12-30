@@ -988,3 +988,4 @@ cdr_app/tests/test_record_writers_1064.py            # +2 test (bind från based
 - cdr_app/tests/test_record_stage2_1054.py: Observation is no longer an always-refused type at the door (covered by test_clinical_note_door_t0013.py)
 - cdr_app/app/services/clinical_note.py: identity = the concept GUID only (as dashboard.pdhc); the mirror source door and the Cambio block still react to any marker
 - cdr_app/app/api/patient_extract.py, cdr_app/tests/test_clinical_note_extract_t0013.py (new), manual §7c: Clinical Notes in the patient extract, section `clinical_notes` (Martin 2026-12-30)
+- cdr_app/app/api/external_read.py, cdr_app/tests/test_external_read.py: a Clinical Note never leaves through the external read door (operator rule 2026-11-19: no free-text notes); any marker is enough
