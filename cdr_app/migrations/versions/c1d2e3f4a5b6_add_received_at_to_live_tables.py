@@ -79,7 +79,7 @@ def upgrade():
             sa.Column("received_at", sa.DateTime(timezone=True), nullable=True),
         )
         op.execute(
-            f"UPDATE {table} SET received_at = created_at "
+            f"UPDATE {table} SET received_at = created_at "  # noqa: S608  # justified: {table} from the LIVE_TABLES constant, checked against the inspector (T-0004)
             f"WHERE received_at IS NULL"
         )
         op.alter_column(

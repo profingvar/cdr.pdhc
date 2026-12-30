@@ -74,10 +74,10 @@ def history_purge(session):
             # A trigger on a main table cannot read the temp schema, so the
             # flag is a row in a main-schema table.
             session.execute(text(f"CREATE TABLE IF NOT EXISTS {SQLITE_FLAG_TABLE} (x INTEGER)"))
-            session.execute(text(f"INSERT INTO {SQLITE_FLAG_TABLE} VALUES (1)"))
+            session.execute(text(f"INSERT INTO {SQLITE_FLAG_TABLE} VALUES (1)"))  # noqa: S608  # justified: module constant SQLITE_FLAG_TABLE, no input (T-0004)
         yield
         if dialect == "sqlite":
-            session.execute(text(f"DELETE FROM {SQLITE_FLAG_TABLE}"))
+            session.execute(text(f"DELETE FROM {SQLITE_FLAG_TABLE}"))  # noqa: S608  # justified: module constant SQLITE_FLAG_TABLE, no input (T-0004)
         session.commit()
     except BaseException:
         session.rollback()
@@ -109,7 +109,7 @@ def _sqlite_ddl(table: str) -> list[str]:
 BEGIN SELECT RAISE(ABORT, '{table} is append-only: UPDATE refused'); END""",
         f"""CREATE TRIGGER IF NOT EXISTS {table}_no_delete BEFORE DELETE ON {table}
 WHEN NOT EXISTS (SELECT 1 FROM {SQLITE_FLAG_TABLE})
-BEGIN SELECT RAISE(ABORT, '{table} is append-only: DELETE refused'); END""",
+BEGIN SELECT RAISE(ABORT, '{table} is append-only: DELETE refused'); END""",  # noqa: S608  # justified: DDL identifiers from the GUARDED allow-list and module constants (T-0004)
     ]
 
 

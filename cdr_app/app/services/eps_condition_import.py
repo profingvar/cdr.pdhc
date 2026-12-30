@@ -143,9 +143,9 @@ def patient_org_for(patient_guid: str) -> str | None:
     """The patient's organisation as this CDR already records it. Raises Skip."""
     from app import db
     union = " union ".join(
-        f"select patient_org_guid from {t} where patient_guid = :p and patient_org_guid is not null"
+        f"select patient_org_guid from {t} where patient_guid = :p and patient_org_guid is not null"  # noqa: S608  # justified: {t} from the _HOME_TABLES constant; value bound as :p (T-0004)
         for t in _HOME_TABLES)
-    rows = db.session.execute(db.text(f"select distinct patient_org_guid from ({union}) x"),
+    rows = db.session.execute(db.text(f"select distinct patient_org_guid from ({union}) x"),  # noqa: S608  # justified: {union} built only from _HOME_TABLES; value bound as :p (T-0004)
                               {"p": patient_guid}).scalars().all()
     if len(rows) > 1:
         raise Skip(f"patient's rows name {len(rows)} organisations")
@@ -155,7 +155,7 @@ def patient_org_for(patient_guid: str) -> str | None:
 def patient_is_here(patient_guid: str) -> bool:
     from app import db
     return any(db.session.execute(db.text(
-        f"select 1 from {t} where patient_guid = :p limit 1"), {"p": patient_guid}).first() is not None
+        f"select 1 from {t} where patient_guid = :p limit 1"), {"p": patient_guid}).first() is not None  # noqa: S608  # justified: {t} from the _HOME_TABLES constant; value bound as :p (T-0004)
         for t in _HOME_TABLES)
 
 

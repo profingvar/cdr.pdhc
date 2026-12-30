@@ -4,4 +4,6 @@ from app import create_app
 app = create_app()
 
 if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=9046)
+    # Local development server only: the container runs gunicorn (Dockerfile),
+    # so bind to loopback rather than every interface (T-0004).
+    app.run(host="127.0.0.1", port=9046)

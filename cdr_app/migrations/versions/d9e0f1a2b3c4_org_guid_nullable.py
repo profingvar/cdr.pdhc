@@ -57,14 +57,14 @@ def upgrade():
             with op.batch_alter_table(table) as batch:
                 batch.alter_column(COLUMN, existing_type=sa.String(36), nullable=True)
         op.execute(
-            sa.text(f'UPDATE "{table}" SET {COLUMN} = NULL WHERE {COLUMN} = :zero')
+            sa.text(f'UPDATE "{table}" SET {COLUMN} = NULL WHERE {COLUMN} = :zero')  # noqa: S608  # justified: {table} from the DB inspector, COLUMN constant, value bound (T-0004)
             .bindparams(zero=ZERO))
 
 
 def downgrade():
     for table, nullable in _tables_with_org_guid():
         op.execute(
-            sa.text(f'UPDATE "{table}" SET {COLUMN} = :zero WHERE {COLUMN} IS NULL')
+            sa.text(f'UPDATE "{table}" SET {COLUMN} = :zero WHERE {COLUMN} IS NULL')  # noqa: S608  # justified: {table} from the DB inspector, COLUMN constant, value bound (T-0004)
             .bindparams(zero=ZERO))
         if nullable:
             with op.batch_alter_table(table) as batch:

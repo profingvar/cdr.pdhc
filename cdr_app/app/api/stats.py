@@ -322,7 +322,7 @@ def concept_inventory():
     # valueQuantity at all.
     null_unit_canons: set[str] = set()
     for canon, unit, n in db.session.execute(text(
-            f"SELECT code_canonical, value_unit, count(*) FROM {table} "
+            f"SELECT code_canonical, value_unit, count(*) FROM {table} "  # noqa: S608  # justified: {table} is Obs.__tablename__ (ORM constant), no request input (T-0004)
             "WHERE code_canonical IS NOT NULL GROUP BY 1, 2")):
         if unit:
             _add(canon, unit, n)
@@ -340,7 +340,7 @@ def concept_inventory():
     if null_unit_canons:
         try:
             for canon, unit, n in db.session.execute(text(
-                    "SELECT code_canonical, raw_json::jsonb #>> "
+                    "SELECT code_canonical, raw_json::jsonb #>> "  # noqa: S608  # justified: {table} is Obs.__tablename__ (ORM constant), no request input (T-0004)
                     "'{valueQuantity,unit}' AS unit, count(*) "
                     f"FROM {table} WHERE code_canonical IS NOT NULL "
                     "AND value_unit IS NULL GROUP BY 1, 2")):
