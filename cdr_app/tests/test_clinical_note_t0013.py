@@ -106,11 +106,11 @@ def test_loinc_or_category_alone_is_not_a_note_but_its_text_is_guarded(
     assert ingest(client, fhir).status_code == 202
     (i,) = client.get("/api/v1/recent-observations", headers=ADMIN).get_json()["items"]
     assert i["clinical_note"] is None and i["display"] != "Clinical Note"
-    # privacy: the mirror's source door sends no text or header
+    # privacy: the mirror's source door does not offer it at all (T-0022)
     monkeypatch.setitem(app.config, "MIRROR_SOURCE_KEY", "s-key")
     r = client.post("/api/v1/mirror/source/fetch", json={"observations": [fhir["id"]]},
                     headers={"X-Source-Service": "mirror.pdhc", "X-Service-Key": "s-key"})
-    assert len(r.get_json()["observations"]) == 1
+    assert r.status_code == 200 and r.get_json()["observations"] == []
     assert "SECRET" not in r.get_data(as_text=True)
 
 
@@ -394,7 +394,7 @@ def test_the_list_sends_notes_through_the_note_renderer(client):
 
 # --- the mirror's source door, and the schema -------------------------------------------
 
-def test_the_source_door_sends_no_text_header_or_display(client, app, monkeypatch):
+def test_the_source_door_does_not_send_a_note(client, app, monkeypatch):
     monkeypatch.setitem(app.config, "MIRROR_SOURCE_KEY", "s-key")
     fhir = note(text="SECRETTEXT", header="SECRETHEADER")
     fhir["code"]["coding"][0]["display"] = "SECRETDISPLAY"
@@ -402,8 +402,7 @@ def test_the_source_door_sends_no_text_header_or_display(client, app, monkeypatc
     ingest(client, fhir)
     r = client.post("/api/v1/mirror/source/fetch", json={"observations": [fhir["id"]]},
                     headers={"X-Source-Service": "mirror.pdhc", "X-Service-Key": "s-key"})
-    (sent,) = r.get_json()["observations"]
-    assert cn.is_clinical_note(sent["fhir"])           # the job can still tell
+    assert r.status_code == 200 and r.get_json()["observations"] == []
     assert "SECRET" not in r.get_data(as_text=True)
 
 

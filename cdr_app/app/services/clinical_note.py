@@ -20,6 +20,8 @@ from __future__ import annotations
 
 import re
 
+from sqlalchemy import Text, cast, func, or_
+
 CONCEPT_GUID = "00000000-0000-4000-8000-00000000c101"
 CONCEPT_NAME = "Clinical Note"
 LOINC_CODE = "34109-9"      # LOINC "Note"
@@ -88,6 +90,30 @@ def may_be_clinical_note(fhir) -> bool:
                    for c in _codings(fhir.get("code")))
             or any(c.get("code") == CATEGORY_CODE
                    for cat in _dicts(fhir.get("category")) for c in _codings(cat)))
+
+
+def sql_may_be_note(Model):
+    """`may_be_clinical_note` as an SQL condition, for a query that must leave
+    notes out BEFORE it limits, counts or groups. Never NULL, so ``~`` is safe.
+
+    ``Model`` is an Observation table, or the change feed, which has only
+    ``code_canonical``. Only ``code`` and ``category`` are searched, never the
+    note's text. It is slightly wider than the Python rule: the LOINC code
+    counts under any code system.
+    """
+    # The concept GUID's only letter is its "c", so two patterns are every
+    # spelling, without lower-casing millions of rows.
+    guids = (CONCEPT_GUID, CONCEPT_GUID.upper())
+    canonical = func.coalesce(Model.code_canonical, "")
+    tests = [canonical.like(f"%{g}%") for g in guids]
+    tests.append(canonical.in_(sorted(f"{s}/{LOINC_CODE}" for s in LOINC_SYSTEMS)))
+    if hasattr(Model, "raw_json"):
+        code, category = (func.coalesce(cast(Model.raw_json[k], Text), "")
+                          for k in ("code", "category"))
+        tests += [code.like(f"%{g}%") for g in guids]
+        tests += [code.like(f'%"{LOINC_CODE}"%'),
+                  category.like(f'%"{CATEGORY_CODE}"%')]
+    return or_(*tests)
 
 
 def _header_error(value) -> str | None:
@@ -251,6 +277,7 @@ def describe(fhir, *, care_plan: str | None = None) -> dict | None:
 
 def without_free_text(fhir: dict) -> dict:
     """For the mirror's source door: `code` and `category` as system + code.
+    Defence in depth: `sql_may_be_note` already keeps a note off that door.
     A note's header sits in ``code.text`` and may name the patient."""
     if not may_be_clinical_note(fhir):
         return fhir

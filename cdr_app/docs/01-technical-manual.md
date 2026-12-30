@@ -298,9 +298,17 @@ A Clinical Note is an Observation with 1..1024 characters of text in
 `00000000-0000-4000-8000-00000000c101` in `code`, and by nothing else
 (`is_clinical_note`, the same rule as dashboard.pdhc). A note is also coded LOINC
 `34109-9` ("Note") and categorised `clinical-note`, but those alone do not make
-one. The two privacy guards, the mirror's source door and the Cambio block (§7),
-are wider: **any** of the three markers holds the text back
-(`may_be_clinical_note`).
+one. The privacy guards are wider: **any** of the three markers holds the note
+back (`may_be_clinical_note`; `sql_may_be_note` is the same rule in SQL). They
+are the FHIR reads for analysis callers, the EPS review queue and export, the
+mirror's source door, the external read door and the Cambio block (§7).
+
+**Who does not get a note (T-0022).** On `/api/v1/fhir/*`, `analyse.pdhc` and
+every person who is not a system administrator (they are admitted through the
+analysis phase) are answered as if notes did not exist: `404` on the instance,
+its history and vread; absent from search, `_pdhc_counts`, `_has`,
+`_revinclude`, `$everything` and `/events`. `dashboard.pdhc`, `record.pdhc` and
+the other services read notes as before.
 
 Every write route (`/ingest`, `/fhir/*`, `/record`) answers `422`
 and stores nothing when:
@@ -313,7 +321,10 @@ and stores nothing when:
   accepted so that a stored note can be corrected or withdrawn, #1054). No
   status at all is stored as `final`;
 - on `/ingest`, the Observation has no `id` (it would get no live row and no
-  change-feed event).
+  change-feed event);
+- on `/ingest`, `review_required` is true (`clinical_note_review_not_allowed`,
+  on any marker). A note is vidimerad in dashboard.pdhc, never reviewed for the
+  EPS (§4.4b); the EPS export also leaves out any row that may be a note.
 
 Text and header are trimmed before counting and storing. In a batch the entry
 is `rejected` and the batch answers `200`, as for any other entry. Refusals
@@ -331,7 +342,8 @@ and `source`.
 `/recent-observations`, `/clinical/patient/<guid>/series` and
 `/clinical/observation/<guid>` return `clinical_note` = `{header, origin,
 author, author_org_guid, care_plan_guid}`, null on every other row.
-The mirror's source door sends a note's codes only, never `code.text`.
+The mirror's source door neither lists nor sends a note (T-0022); should one
+get there anyway, only its codes are sent, never `code.text`.
 
 Migration `c1010a1b2c3d` widens `observation(_history).value_string` from 512
 to 1024. **Run it before any producer sends notes:** Postgres refuses a longer

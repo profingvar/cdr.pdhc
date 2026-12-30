@@ -989,3 +989,11 @@ cdr_app/tests/test_record_writers_1064.py            # +2 test (bind från based
 - cdr_app/app/services/clinical_note.py: identity = the concept GUID only (as dashboard.pdhc); the mirror source door and the Cambio block still react to any marker
 - cdr_app/app/api/patient_extract.py, cdr_app/tests/test_clinical_note_extract_t0013.py (new), manual §7c: Clinical Notes in the patient extract, section `clinical_notes` (Martin 2026-12-30)
 - cdr_app/app/api/external_read.py, cdr_app/tests/test_external_read.py: a Clinical Note never leaves through the external read door (operator rule 2026-11-19: no free-text notes); any marker is enough
+
+## 2026-12-30 — T-0022 Clinical Note: Neon review findings 1, 3 and 6 (same branch, NOT deployed)
+- cdr_app/app/services/clinical_note.py: `sql_may_be_note`, the any-marker rule as an SQL condition
+- cdr_app/app/api/fhir_read.py: Clinical Notes are withheld from analyse.pdhc and from every person who is not SU admin, on all reads incl. counts, `_has`, `_revinclude`, `$everything` and `/events`; dashboard.pdhc and record.pdhc unchanged
+- cdr_app/app/services/ingest_pipeline.py: 422 clinical_note_review_not_allowed when a note is sent with review_required
+- cdr_app/app/services/review.py: the EPS endorsement export leaves out any row that may be a note
+- cdr_app/app/api/mirror.py: notes are not in the source manifest or fetch
+- cdr_app/tests/test_clinical_note_review_fixes_t0022.py (new), cdr_app/tests/test_clinical_note_t0013.py (the source door now sends no note at all), cdr_app/docs/01-technical-manual.md §4.2b

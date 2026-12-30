@@ -221,6 +221,10 @@ def _eligible(Obs):
     A patient-reported answer is never copied itself. When care approves it,
     review.py writes a NEW row (review_status NULL, data_origin NULL), and that
     row is what qualifies here, so an approved answer is copied exactly once.
+
+    A Clinical Note is never copied (T-0022). mirror.pdhc drops it too, but one
+    that is listed here is fetched again on every run, and its patient is
+    created in the target with nothing to show.
     """
     return and_(
         Obs.source.in_(SOURCE_PRODUCERS),
@@ -228,7 +232,8 @@ def _eligible(Obs):
         Obs.review_status.is_(None),
         or_(Obs.data_origin.is_(None), Obs.data_origin != "patient_generated"),
         or_(Obs.status.is_(None),
-            Obs.status.notin_(("entered-in-error", "cancelled"))))
+            Obs.status.notin_(("entered-in-error", "cancelled"))),
+        ~clinical_note.sql_may_be_note(Obs))
 
 
 def _eligible_condition(Con):

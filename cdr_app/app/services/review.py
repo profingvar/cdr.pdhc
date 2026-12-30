@@ -49,6 +49,7 @@ from flask import request
 from app import db
 from app.models import AuditLog, ClinicalContext, IngestRaw
 from app.models.resources import live_model
+from app.services import clinical_note
 from app.services import data_origin as _origin
 
 PENDING = "pending"
@@ -501,7 +502,7 @@ def _flip(original, *, status: str, actor: dict, at: datetime,
     values = {"review_status": status, "review_reason": reason,
               "reviewed_by_user_guid": actor["user_guid"],
               "reviewed_by_name": actor["name"], "reviewed_at": at}
-    assert set(values) == set(FLIP_COLUMNS)
+    assert set(values) == set(FLIP_COLUMNS)  # noqa: S101  # internal invariant, not input validation
     res = db.session.execute(
         Obs.__table__.update()
         .where(Obs.guid == original.guid, Obs.review_status == PENDING)
@@ -907,7 +908,9 @@ def export_endorsements(patient_guid: str | None = None) -> list[dict]:
     its review_status: an original is the patient's statement, and only
     care's endorsement of it is a source for the summary. Both conditions
     are in the query, so a row that somehow carried both marks is left out
-    rather than trusted.
+    rather than trusted. A Clinical Note is left out on any of its markers
+    (T-0022): the ingest refuses to put one up for review, and this door does
+    not rely on that.
 
     One object per row, in the shape eps.pdhc's derivation reads (contract
     Deviations, [ips]): `data_origin` is PRESENT on every row and null;
@@ -928,6 +931,8 @@ def export_endorsements(patient_guid: str | None = None) -> list[dict]:
     out = []
     for row in rows:
         raw = row.raw_json if isinstance(row.raw_json, dict) else {}
+        if clinical_note.may_be_clinical_note(raw):
+            continue
         _key, value, unit = value_of(raw)
         link_id = link_id_of(row)
         out.append({

@@ -54,6 +54,7 @@ from app.services.analysis_consent import (
     check_patient_allowed,
     consent_allowed_guids,
 )
+from app.services.clinical_note import sql_may_be_note
 from app.services.read_audit import record_read_audit
 
 
@@ -89,6 +90,29 @@ PATIENT_ORG_ON_REQUEST_SERVICES = frozenset({"analyse.pdhc"})
 #: the patient card from these Conditions, and a patient-generated row is never
 #: an EPS source, so the search drops rows with a data_origin for it.
 CARE_RECORDED_ONLY_SERVICES = frozenset({"eps.pdhc"})
+
+#: T-0022: a Clinical Note is free text written for care. A service that reads
+#: for analysis never gets one; nor does a person, see `_notes_withheld`.
+NO_CLINICAL_NOTES_SERVICES = frozenset({"analyse.pdhc"})
+
+
+def _notes_withheld() -> bool:
+    """True when this caller may not see Clinical Notes: an analysis service,
+    or any person who is not a system administrator (the loader admits those
+    through the analysis phase only, auth.has_analysis_access)."""
+    if getattr(g, "source_service", None) in NO_CLINICAL_NOTES_SERVICES:
+        return True
+    blob = getattr(g, "access_blob", None) or {}
+    return blob.get("user_type") != "service" and not blob.get("is_su_admin")
+
+
+def _without_notes(query, Model):
+    """`query` minus Clinical Notes, for a caller they are withheld from. In
+    SQL, so that `_count`, `_pdhc_counts` and `_has` leave them out too."""
+    if (Model.__tablename__ in ("observation", "observation_history", "change_feed")
+            and _notes_withheld()):
+        return query.filter(~sql_may_be_note(Model))
+    return query
 
 
 def _wants_patient_org() -> bool:
@@ -178,7 +202,11 @@ def _org_filter(query, Live, *, request_args=None):
     The legacy ``X-Is-Admin`` / ``X-Org-Guids`` headers are honoured ONLY
     for a caller authenticated by a valid service key (DEBT-26). For a
     person (SSO session) they are ignored: a browser can send any header.
+
+    Every row read passes here, so this is also where Clinical Notes are
+    withheld from analysis callers (T-0022).
     """
+    query = _without_notes(query, Live)
     blob = getattr(g, "access_blob", None) or {}
     if blob.get("is_su_admin"):
         return query
@@ -570,7 +598,8 @@ def _apply_has_filter(q, Live, resource_type: str, has_key: str, value: str):
     if not hasattr(Target, "patient_guid"):
         return q
 
-    inner = db.session.query(Target.patient_guid).distinct()
+    # A withheld note must not be found by asking who has one (T-0022).
+    inner = _without_notes(db.session.query(Target.patient_guid), Target).distinct()
     if param == "code" and value:
         inner = _filter_by_code(inner, Target, value)
     else:
@@ -783,7 +812,7 @@ def _bundle_searchset(rows, resource_type: str, *, with_includes: bool = True) -
                 Obs = live_model("Observation")
                 pat_guids = [r.guid for r in rows]
                 if pat_guids:
-                    obs = (db.session.query(Obs)
+                    obs = (_without_notes(db.session.query(Obs), Obs)
                            .filter(Obs.patient_guid.in_(pat_guids))
                            .limit(500)
                            .all())
@@ -903,7 +932,8 @@ def events():
     count = min(int(request.args.get("_count", 100)), 1000)
     type_filter = request.args.get("resource_type")
 
-    q = db.session.query(ChangeFeed).filter(ChangeFeed.seq > since)
+    q = _without_notes(db.session.query(ChangeFeed), ChangeFeed).filter(
+        ChangeFeed.seq > since)
     if type_filter:
         q = q.filter(ChangeFeed.resource_type == type_filter)
 

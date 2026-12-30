@@ -163,6 +163,12 @@ class IngestPipeline:
             _flag = body.get("review_required")
         review_required, review_err = _review.check_required(
             _flag, _ctx0.get("data_origin"))
+        if (review_required
+                and _note.may_be_clinical_note(body.get("fhir_resource"))):
+            # T-0022: approving it would put the note in the EPS export.
+            review_err = ("clinical_note_review_not_allowed: a Clinical Note "
+                          "is vidimerad in dashboard.pdhc, never reviewed for "
+                          "the EPS; omit review_required")
         if not review_err and review_required:
             review_err = _review_target_error(body)
         if not review_err:
