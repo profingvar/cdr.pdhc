@@ -309,3 +309,53 @@ def test_migration_matches_the_model():
                                            "JSON")
         if col.name == "federation_token":
             assert col.type.length == model[col.name].type.length == 128
+
+
+# ---------------------------------------------------------------------------
+# 6. Mirror source fetch carries birth_month and federation_token (T-0002)
+# ---------------------------------------------------------------------------
+
+SOURCE_KEY = "unit-test-mirror-source-value"
+WRITER = {"X-Source-Service": "sim.pdhc", "X-Service-Key": "test-sim-key"}
+
+
+def _source_fetch(app, client, guid):
+    app.config["MIRROR_SOURCE_KEY"] = SOURCE_KEY
+    r = client.post("/api/v1/mirror/source/fetch",
+                    json={"patients": [guid]},
+                    headers={"X-Source-Service": "mirror.pdhc",
+                             "X-Service-Key": SOURCE_KEY})
+    assert r.status_code == 200, r.get_json()
+    (patient,) = r.get_json()["patients"]
+    return patient
+
+
+def test_source_fetch_emits_birth_month_and_federation_token(app, client):
+    guid = str(uuid.uuid4())
+    body = {"resourceType": "Patient", "id": guid, "gender": "female",
+            # A full date: the generic write keeps birth_date (and so the
+            # fetch's birth_year) only for full dates; birth_month comes from
+            # the month part either way.
+            "birthDate": "1984-07-15",
+            "extension": [{"url": fmt.FEDERATION_TOKEN_URL,
+                           "valueString": TOKEN}]}
+    assert fmt.FEDERATION_TOKEN_URL == "urn:pdhc:fhir:extension:federation-token"
+    r = client.put(f"/api/v1/fhir/Patient/{guid}", json=body, headers=WRITER)
+    assert r.status_code in (200, 201), r.get_json()
+    p = _source_fetch(app, client, guid)
+    assert p["guid"] == guid
+    assert (p["gender"], p["birth_year"]) == ("female", 1984)
+    assert (p["birth_month"], p["federation_token"]) == (7, TOKEN)
+
+
+def test_source_fetch_emits_nulls_when_the_fields_are_absent(app, client):
+    guid = str(uuid.uuid4())
+    r = client.put(f"/api/v1/fhir/Patient/{guid}",
+                   json={"resourceType": "Patient", "id": guid,
+                         "gender": "male", "birthDate": "1990"},
+                   headers=WRITER)
+    assert r.status_code in (200, 201), r.get_json()
+    p = _source_fetch(app, client, guid)
+    assert {"guid", "version_id", "gender", "birth_year", "birth_month",
+            "federation_token"} <= set(p)
+    assert (p["birth_month"], p["federation_token"]) == (None, None)

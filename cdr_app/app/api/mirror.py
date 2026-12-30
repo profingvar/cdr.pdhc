@@ -294,6 +294,9 @@ def source_fetch():
         "patients": [{
             "guid": r.guid, "version_id": r.version_id, "gender": r.gender,
             "birth_year": r.birth_date.year if r.birth_date else None,
+            # Format v1.0 (T-0002): None when the source patient lacks them.
+            "birth_month": r.birth_month,
+            "federation_token": r.federation_token,
         } for r in patients],
     }
     _audit("mirror_source_fetch", observations=len(observations),

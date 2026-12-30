@@ -144,10 +144,12 @@ the existing purpose check (`X-Access-Purpose`) on mirror targets.
 
 ### 5.2 Mirror source (cdr1)
 
-`POST /api/v1/mirror/source/fetch` is **unchanged** in v1.0: it still sends
-`gender` and `birth_year` only. `mirror.pdhc` (`RULES = 4`) derives
-`consent_flags` from `eps.pdhc.se` and passes `birth_month` /
-`federation_token` when present from the source.
+`POST /api/v1/mirror/source/fetch` sends, per patient, `guid`,
+`version_id`, `gender` and `birth_year` as before, and now also
+`birth_month` and `federation_token` (T-0002). Each of the two new keys
+carries the source patient's value when present and `null` when absent, so
+existing callers that ignore unknown keys are unaffected. `consent_flags` is
+not sent: `mirror.pdhc` (`RULES = 4`) derives it from `eps.pdhc.se`.
 
 ### 5.3 Generic FHIR write
 
