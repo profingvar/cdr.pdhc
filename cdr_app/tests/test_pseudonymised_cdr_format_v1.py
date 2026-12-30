@@ -358,4 +358,17 @@ def test_source_fetch_emits_nulls_when_the_fields_are_absent(app, client):
     p = _source_fetch(app, client, guid)
     assert {"guid", "version_id", "gender", "birth_year", "birth_month",
             "federation_token"} <= set(p)
+    assert p["birth_year"] == 1990
     assert (p["birth_month"], p["federation_token"]) == (None, None)
+
+
+def test_source_fetch_partial_yyyy_mm_birthdate_emits_both_year_and_month(app, client):
+    guid = str(uuid.uuid4())
+    body = {"resourceType": "Patient", "id": guid, "gender": "female",
+            "birthDate": "1984-07",
+            "extension": [{"url": fmt.FEDERATION_TOKEN_URL,
+                           "valueString": TOKEN}]}
+    r = client.put(f"/api/v1/fhir/Patient/{guid}", json=body, headers=WRITER)
+    assert r.status_code in (200, 201), r.get_json()
+    p = _source_fetch(app, client, guid)
+    assert (p["birth_year"], p["birth_month"], p["federation_token"]) == (1984, 7, TOKEN)

@@ -291,13 +291,7 @@ def source_fetch():
             "code_canonical": r.code_canonical,
             "fhir": _care_only(r.raw_json, CONDITION_FHIR_KEYS),
         } for r in conditions],
-        "patients": [{
-            "guid": r.guid, "version_id": r.version_id, "gender": r.gender,
-            "birth_year": r.birth_date.year if r.birth_date else None,
-            # Format v1.0 (T-0002): None when the source patient lacks them.
-            "birth_month": r.birth_month,
-            "federation_token": r.federation_token,
-        } for r in patients],
+        "patients": [_source_patient_row(r) for r in patients],
     }
     _audit("mirror_source_fetch", observations=len(observations),
            conditions=len(conditions), patients=len(patients))
@@ -306,6 +300,29 @@ def source_fetch():
 
 
 # -- target ---------------------------------------------------------------
+
+
+def _source_patient_row(r) -> dict:
+    """Format one source patient for POST /api/v1/mirror/source/fetch (T-0002).
+
+    Falls back to the leading 4-digit year in `raw_json.birthDate` when
+    `birth_date` is NULL (e.g. partial FHIR birthDate "YYYY" or "YYYY-MM"),
+    and never emits `birth_month` without `birth_year` (which target/upsert
+    rejects with HTTP 422).
+    """
+    if r.birth_date is not None:
+        birth_year = r.birth_date.year
+    else:
+        bd = (r.raw_json or {}).get("birthDate") if isinstance(r.raw_json, dict) else None
+        birth_year = int(bd[:4]) if isinstance(bd, str) and len(bd) >= 4 and bd[:4].isdigit() else None
+    return {
+        "guid": r.guid,
+        "version_id": r.version_id,
+        "gender": r.gender,
+        "birth_year": birth_year,
+        "birth_month": r.birth_month if birth_year is not None else None,
+        "federation_token": r.federation_token,
+    }
 
 @bp.get("/target/manifest")
 def target_manifest():
