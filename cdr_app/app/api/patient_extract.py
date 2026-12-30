@@ -29,7 +29,9 @@ versions, oldest first. The Patient row (demographics, the personnummer as
 an identifier) is deliberately left out: personnummer appears only in eps's
 identity section (contract). Each item also states `data_origin` and
 `review_status` (#1072, additive), so record.pdhc can keep a patient's
-originals out of the journal part. No truncation: `complete` is always true here,
+originals out of the journal part. Clinical Notes (T-0013, Martin 2026-12-30)
+are in the extract, in a section of their own (`clinical_notes`) with their
+own header, full text and metadata on every version. No truncation: `complete` is always true here,
 because nothing is cut.
 """
 from __future__ import annotations
@@ -44,6 +46,7 @@ from app.api.access_log import _FORBIDDEN, _RESOURCE_MODELS, _err, _person
 from app.auth import patient_scope_clause
 from app.models import IngestRaw
 from app.models.resources import history_model, live_model
+from app.services import clinical_note
 from app.services.read_audit import record_read_audit
 
 bp = Blueprint("patient_extract", __name__)
@@ -89,12 +92,17 @@ def d9_allows(blob: dict, patient_guid: str) -> bool:
 
 SCHEMA = "pdhc.patient-extract/1"
 
+#: Not a resource type: the Observations that are Clinical Notes. They are NOT
+#: also counted under `observations`.
+NOTE = "<clinical-note>"
+
 #: (section key, Swedish title, resource types). Order = the order in the PDF.
 #: `endorsements` are care's endorsement rows (#1044, `endorses_guid` set);
 #: they are NOT also counted under their type's own section.
 SECTIONS = (
     ("encounters", "Vårdkontakter", ("Encounter",)),
     ("clinical_impressions", "Journalanteckningar och medicinska beslut", ("ClinicalImpression",)),
+    ("clinical_notes", "Kliniska anteckningar", (NOTE,)),
     ("observations", "Observationer och svar", ("Observation",)),
     ("questionnaire_responses", "Formulärsvar", ("QuestionnaireResponse",)),
     ("conditions", "Diagnoser", ("Condition",)),
@@ -168,6 +176,11 @@ def summary_sv(rtype: str, body: dict, term: str | None = None) -> str:
     `urn:pdhc:concept/<guid>` where a reader needs "Stress"."""
     body = body if isinstance(body, dict) else {}
     name = term or _text(body.get("code"))
+    note = clinical_note.describe(body) if rtype == "Observation" else None
+    if note:
+        # T-0013: the note's OWN header (`term` would replace it with the
+        # concept's name) and all of its text, line breaks included.
+        return f"{note['header']}: {body.get('valueString') or ''}"
     if rtype == "Observation":
         if "valueQuantity" in body and isinstance(body["valueQuantity"], dict):
             vq = body["valueQuantity"]
@@ -212,10 +225,11 @@ def _term(row) -> str | None:
     return resolve_display(code)
 
 
-def _author(row, raws: dict) -> dict:
+def _author(rtype: str, row, raws: dict) -> dict:
     """Who wrote this version: a reviewer for an endorsement row (#1044);
     the professional record.pdhc wrote on behalf of (its ingest_raw);
-    otherwise only the writing service is known (never a guess)."""
+    the author a Clinical Note itself names (T-0013); otherwise only the
+    writing service is known (never a guess)."""
     raw = raws.get(getattr(row, "ingest_raw_guid", None))
     payload = raw.payload_json if raw is not None and isinstance(raw.payload_json, dict) else {}
     guid = name = role = None
@@ -224,6 +238,15 @@ def _author(row, raws: dict) -> dict:
     elif payload.get("on_behalf_of_user_guid"):
         guid = payload["on_behalf_of_user_guid"]
         role = payload.get("on_behalf_role")
+    note = clinical_note.describe(row.raw_json) if rtype == "Observation" else None
+    stated = (note or {}).get("author") or {}
+    if not getattr(row, "endorses_guid", None) and (stated.get("guid") or stated.get("display")):
+        # The role is known only for the person who made the write.
+        if stated["type"] == "Patient":
+            role = "patient"
+        elif stated.get("guid") != guid:
+            role = None
+        guid, name = stated.get("guid"), stated.get("display")
     return {"guid": guid, "name": name, "role": role, "service": row.source}
 
 
@@ -235,15 +258,21 @@ def _version(rtype: str, row, raws: dict, *, live: bool) -> dict:
         raw = raws.get(row.ingest_raw_guid)
         if recorded is None and raw is not None:
             recorded = raw.received_at
-    return {
+    out = {
         "version": row.version_id,
         "event_time": _iso(row.effective_at),
         "recorded_at": _iso(recorded),
-        "author": _author(row, raws),
+        "author": _author(rtype, row, raws),
         "status": _status_of(row),
         "summary_sv": summary_sv(rtype, row.raw_json, _term(row)),
         "fhir": row.raw_json,
     }
+    note = (clinical_note.describe(row.raw_json, care_plan=row.care_plan_guid)
+            if rtype == "Observation" else None)
+    if note:            # T-0013, additive; `author` above already names who
+        out.update({k: note[k] for k in ("header", "origin", "author_org_guid",
+                                         "care_plan_guid")})
+    return out
 
 
 def _items(rtype: str, patient: str) -> list[dict]:
@@ -271,6 +300,8 @@ def _items(rtype: str, patient: str) -> list[dict]:
             # NULL when only history remains: no current version exists.
             "current_status": _status_of(live) if live is not None else None,
             "endorsement": bool(getattr(anchor, "endorses_guid", None)),
+            # Any version: a correction cannot move a note between sections.
+            "note": any("header" in v for v in versions),
             # #1072: who produced the data and where care's review of it
             # stands, from the CURRENT row (the anchor). data_origin
             # 'patient_generated' = an ORIGINAL the patient sent (never
@@ -287,16 +318,19 @@ def _items(rtype: str, patient: str) -> list[dict]:
 
 def build_extract(patient: str) -> dict:
     by_type = {t: _items(t, patient) for t in EXTRACT_TYPES}
+    routed = dict(by_type)
+    routed["Observation"] = [i for i in by_type["Observation"] if not i["note"]]
+    routed[NOTE] = [i for i in by_type["Observation"] if i["note"]]
     chosen = []
     for key, title, types in SECTIONS:
         if types is None:
             items = [i for t in EXTRACT_TYPES for i in by_type[t] if i["endorsement"]]
         else:
-            items = [i for t in types for i in by_type[t] if not i["endorsement"]]
+            items = [i for t in types for i in routed[t] if not i["endorsement"]]
         chosen.append((key, title, items))
-    for t in EXTRACT_TYPES:            # the flag only routes; it never leaves
+    for t in EXTRACT_TYPES:            # the flags only route; they never leave
         for i in by_type[t]:
-            del i["endorsement"]
+            del i["endorsement"], i["note"]
     sections = [{"key": k, "title_sv": t, "count": len(items), "items": items}
                 for k, t, items in chosen if items]
     notes = []

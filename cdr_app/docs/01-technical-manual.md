@@ -813,7 +813,7 @@ CDR. Contract: `plans/record_pdhc_extract_contract.md`, schema
   not held. Same rule as eps 211a7c7 and sso 013f544.
 - **Content:** every resource of the patient in live + history, ALL versions
   oldest first. Sections (only non-empty ones): `encounters`,
-  `clinical_impressions`, `observations`, `questionnaire_responses`,
+  `clinical_impressions`, `clinical_notes`, `observations`, `questionnaire_responses`,
   `conditions`, `medications` (Statement + Request), `allergies`,
   `procedures`, `diagnostic_reports`, `endorsements` (rows with
   `endorses_guid`, not repeated under their type). Per version: `version`,
@@ -823,6 +823,14 @@ CDR. Contract: `plans/record_pdhc_extract_contract.md`, schema
   on-behalf professional; otherwise only the service), `status`,
   `summary_sv`, `fhir`. `service` = `cdr1.pdhc` / `cdr2.pdhc` / `cdr3.pdhc`
   (`CDR_INSTANCE`). `complete` is always true (nothing is cut).
+- **Clinical Notes** (T-0013, Martin 2026-12-30) have their own section,
+  `clinical_notes` ("Kliniska anteckningar"), and are not repeated under
+  `observations`. `summary_sv` is `<the note's header>: <the full text>`, never cut
+  and with its line breaks. Each version also has `header`, `origin`
+  (`scheduled` / `spontaneous` / null), `author_org_guid` and `care_plan_guid`.
+  `author` gives the guid and name the note states; `role` is the writer's role
+  when the author made the write, `patient` for a note the patient wrote, else
+  null. The text is not in the audit row.
 - **Never included:** the Patient row (demographics, personnummer; eps owns
   identity).
 - **Logged:** `cdr_read_audit` resource_type `PatientExtract`,

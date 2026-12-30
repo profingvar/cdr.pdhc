@@ -987,3 +987,4 @@ cdr_app/tests/test_record_writers_1064.py            # +2 test (bind från based
 - cdr_app/app/services/cambio_exclusions.py (new), cambio_worker.py, cambio_client.py, ingest_pipeline.py; cdr_app/tests/test_clinical_note_cambio_t0013.py (new); manual §7: a Clinical Note is never delivered to Cambio (Martin 2026-12-30)
 - cdr_app/tests/test_record_stage2_1054.py: Observation is no longer an always-refused type at the door (covered by test_clinical_note_door_t0013.py)
 - cdr_app/app/services/clinical_note.py: identity = the concept GUID only (as dashboard.pdhc); the mirror source door and the Cambio block still react to any marker
+- cdr_app/app/api/patient_extract.py, cdr_app/tests/test_clinical_note_extract_t0013.py (new), manual §7c: Clinical Notes in the patient extract, section `clinical_notes` (Martin 2026-12-30)
