@@ -119,6 +119,28 @@ def is_note_extract(fhir) -> bool:
             or any(all(t.get(k) == v for k, v in DERIVED_TAG.items()) for t in tags))
 
 
+def strip_derived_tag(fhir):
+    """An inbound Observation without any ``urn:pdhc:tag:derived`` tag (T-0023).
+    Only note_extractor.py sets that tag, and it does not come through a door: a
+    sender's own would hold an ordinary observation back from Cambio and from
+    care. Returns a copy when something is removed, never mutates."""
+    meta = fhir.get("meta") if _is_observation(fhir) else None
+    tags = meta.get("tag") if isinstance(meta, dict) else None
+    if not isinstance(tags, list):
+        return fhir
+    kept = [t for t in tags if not (isinstance(t, dict)
+                                    and t.get("system") == DERIVED_TAG["system"])]
+    if len(kept) == len(tags):
+        return fhir
+    out = {k: v for k, v in fhir.items() if k != "meta"}
+    meta = {k: v for k, v in meta.items() if k != "tag"}
+    if kept:
+        meta["tag"] = kept
+    if meta:
+        out["meta"] = meta
+    return out
+
+
 def sql_may_be_note(Model):
     """`may_be_clinical_note` as an SQL condition, for a query that must leave
     notes out BEFORE it limits, counts or groups. Never NULL, so ``~`` is safe.

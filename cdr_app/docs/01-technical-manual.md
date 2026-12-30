@@ -381,6 +381,9 @@ red flag for `andnöd`), so is one after the word, and a conditional ("kontakta
 oss vid försämring") counts as a mention. **Change the version whenever a rule
 changes**; every note is then extracted again and the old rows are withdrawn.
 
+**Operations:** bumping `RULESET_VERSION` withdraws every derived row of the old ruleset at once.
+The next mirror run may stop at its mass-delete guard and need `mirror.pdhc --allow-mass-delete`.
+
 **The row.** `source` = `cdr.pdhc/note_extract`; `data_origin` and
 `review_status` are null; patient, organisations, CarePlan, author organisation
 and `effectiveDateTime` are the note's. `derivedFrom` names the note, `meta.tag`
@@ -399,8 +402,11 @@ producer list.
 that is no longer current to `entered-in-error` (a new version, history kept).
 The mirror then stops listing them and removes its copies.
 
-**Where they do not go:** Cambio (§7), the external read door, and the patient
-extract (§7c). Feed events carry `source`, on which dashboard.pdhc's vidimering
+**Where they do not go:** Cambio (§7), the external read door, the patient
+extract (§7c) and the four `/clinical/*` reads (§4.4), where they are not counted
+either and a derived guid gives 404. Any `urn:pdhc:tag:derived` tag on an inbound
+Observation is removed before it is stored, so a sender cannot use it to hold an
+ordinary observation back. Feed events carry `source`, on which dashboard.pdhc's vidimering
 sync skips them.
 
 ### 4.3 FHIR read / search

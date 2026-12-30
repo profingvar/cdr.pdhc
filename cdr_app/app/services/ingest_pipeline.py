@@ -129,6 +129,12 @@ class IngestPipeline:
                 "openehr_input_retired: send fhir_resource (+ canonical); "
                 "openEHR is rendered by rosetta.pdhc"]}
 
+        # T-0023: only this CDR marks a row as derived from a note. Removed
+        # before the hash and every stored layer, so none of them holds it.
+        if body.get("fhir_resource"):
+            body = {**body, "fhir_resource":
+                    _note.strip_derived_tag(body["fhir_resource"])}
+
         # T-0013: a Clinical Note's text and header, checked before anything
         # is stored. `body` is replaced, not mutated: from here on every layer
         # (raw, FHIR, live row) holds the same trimmed note.

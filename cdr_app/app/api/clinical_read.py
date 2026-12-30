@@ -134,6 +134,13 @@ def _apply_org_scope(query, Model):
                             Model.org_guid.in_(orgs)))
 
 
+def _not_derived(Obs):
+    """T-0023: signals this CDR derives from a Clinical Note are for analysis,
+    not care. In the query, so they are neither counted nor use up a limit."""
+    return (db.func.coalesce(Obs.source, "")
+            != clinical_note.NOTE_EXTRACT_SOURCE)
+
+
 def _limit() -> int:
     try:
         n = int(request.args.get("limit", _DEFAULT_LIMIT))
@@ -253,7 +260,7 @@ def patients():
             func.count(Obs.guid),
             func.max(Obs.effective_at),
          )
-         .filter(Obs.patient_guid.isnot(None)))
+         .filter(Obs.patient_guid.isnot(None), _not_derived(Obs)))
     q = _apply_org_scope(q, Obs)
     if q is None:
         return jsonify(patients=[], count=0), 200
@@ -300,7 +307,7 @@ def patient_summary(guid):
             func.max(Obs.effective_at),
             func.max(Obs.value_unit),
          )
-         .filter(Obs.patient_guid == guid))
+         .filter(Obs.patient_guid == guid, _not_derived(Obs)))
     q = _apply_org_scope(q, Obs)
     if q is None:
         return jsonify(patient_guid=guid, parameters=[], count=0), 200
@@ -433,7 +440,7 @@ def patient_series(guid):
             # flöde the way a quantity would not be.
             Obs.value_code,
          )
-         .filter(Obs.patient_guid == guid))
+         .filter(Obs.patient_guid == guid, _not_derived(Obs)))
     q = _apply_org_scope(q, Obs)
     if q is None:
         # Same shape as the full path: a consumer branches on `truncated` and
@@ -614,7 +621,8 @@ def observation_detail(guid):
                              _EXT_CONTRACT, _EXT_REQUESTING_ORG)
 
     Obs = live_model("Observation")
-    q = _apply_org_scope(Obs.query.filter(Obs.guid == guid), Obs)
+    q = _apply_org_scope(
+        Obs.query.filter(Obs.guid == guid, _not_derived(Obs)), Obs)
     row = q.first() if q is not None else None
     if row is None:
         return jsonify(error="not_found",

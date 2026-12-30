@@ -10,19 +10,19 @@ import pytest
 
 from app import db
 from app.api.patient_extract import build_extract
-from app.models import CambioDeliveryLog
+from app.models import CambioDeliveryLog, FhirResource, IngestRaw
 from app.models.resources import ChangeFeed, history_model, live_model
 from app.services import clinical_note as cn
 from app.services import note_extractor as nx
 from app.services.cambio_client import CambioClient
 from app.services.cambio_exclusions import (
     NOTE_EXTRACT, excluded_reason, excluded_reason_any_version)
-from tests.test_clinical_note_cambio_t0013 import cycle, queue_by_hand
+from tests.test_clinical_note_cambio_t0013 import cycle, lab, queue_by_hand
 from tests.test_clinical_note_t0013 import (
-    AUTHOR_ORG, LOINC_ONLY, ORG, PLAN, SIM, ingest, note)
+    AUTHOR_ORG, DASH, GATEWAY, LOINC_ONLY, ORG, PLAN, SIM, ingest, note)
 from tests.test_external_read import H, ORG_IN, wired  # noqa: F401
 from tests.test_fhir_write import clean_tables, fake_canon  # noqa: F401
-from tests.test_review_1044 import _isolate  # noqa: F401
+from tests.test_review_1044 import _isolate, clinical_app  # noqa: F401
 
 Obs = live_model("Observation")
 Hist = history_model("Observation")
@@ -342,6 +342,7 @@ def test_only_active_real_clinical_notes_are_read(client, fake_canon):  # noqa: 
     store(client, note(status="entered-in-error"))
     store(client, note(**LOINC_ONLY))                        # identity is the concept
     store(client, note(), sim_run_id="run-1")                # simulated, by context
+    store(client, note(), source_service="sim.pdhc")         # simulated, by origin
     r = client.post("/api/v1/fhir/Observation", json=note(), headers=SIM)
     assert r.status_code == 201                              # simulated, by producer
     orphan, cancelled = store(client, note()), store(client, note())
@@ -441,6 +442,135 @@ def test_a_senders_tag_or_code_hides_nothing_from_the_patient_extract(client):
                   subject=tagged_note["subject"], **tag)
     ids = {store(client, tagged_note), store(client, answer)}
     assert {i["id"] for s in build_extract(pid)["sections"] for i in s["items"]} == ids
+
+
+# --- a sender's own derived tag ----------------------------------------------------------------------
+
+OTHER_TAG = {"system": "urn:example:tag", "code": "keep"}
+
+
+@pytest.mark.parametrize("code", ["note-extract-v1", "anything"])
+def test_a_spoofed_tag_is_removed_and_the_observation_is_still_delivered(
+        client, app, monkeypatch, code):
+    spoof = {"system": "urn:pdhc:tag:derived", "code": code}
+    fhir = lab(meta={"tag": [spoof, OTHER_TAG]})
+    store(client, fhir)
+    assert db.session.get(Obs, fhir["id"]).meta_tag == [OTHER_TAG]
+    bodies = [db.session.get(Obs, fhir["id"]).raw_json,
+              FhirResource.query.one().resource_json,
+              IngestRaw.query.one().payload_json["fhir_resource"]]
+    assert all(b["meta"] == {"tag": [OTHER_TAG]} for b in bodies)
+    (entry,) = CambioDeliveryLog.query.all()
+    assert (entry.status, entry.last_error) == ("pending", None)
+    _, sent = cycle(app, monkeypatch)
+    assert [b["id"] for b in sent] == [fhir["id"]]
+    # a corrected version with the tag is stripped and queued as well
+    store(client, {**fhir, "status": "corrected"})
+    db.session.expire_all()
+    assert db.session.get(Obs, fhir["id"]).meta_tag == [OTHER_TAG]
+    assert CambioDeliveryLog.query.filter_by(status="skipped").count() == 0
+    assert CambioDeliveryLog.query.filter_by(status="pending").count() == 1
+
+
+def test_a_spoofed_tag_is_removed_in_a_batch(client):
+    fhir = lab(meta={"tag": [dict(cn.DERIVED_TAG)]})
+    r = client.post("/api/v1/ingest/batch", headers=GATEWAY, json={"items": [{
+        "patient_guid": fhir["subject"]["reference"].split("/")[1],
+        "source_type": "fhir", "fhir_resource": fhir}]})
+    assert r.status_code < 300, r.get_json()
+    assert "meta" not in db.session.get(Obs, fhir["id"]).raw_json
+    assert CambioDeliveryLog.query.one().status == "pending"
+
+
+@pytest.mark.parametrize("how", ["post", "put", "bundle"])
+def test_a_spoofed_tag_is_removed_at_the_fhir_door(client, fake_canon, how):  # noqa: F811
+    fhir = lab(meta={"tag": [dict(cn.DERIVED_TAG), OTHER_TAG]})
+    url = "/api/v1/fhir/Observation"
+    if how == "post":
+        r = client.post(url, json=fhir, headers=GATEWAY)
+    elif how == "put":
+        r = client.put(f"{url}/{fhir['id']}", json=fhir, headers=GATEWAY)
+    else:
+        r = client.post("/api/v1/fhir/Bundle", headers=GATEWAY, json={
+            "resourceType": "Bundle", "type": "transaction", "entry": [{
+                "resource": fhir,
+                "request": {"method": "POST", "url": "Observation"}}]})
+    assert r.status_code in (200, 201), r.get_json()
+    stored = db.session.get(Obs, fhir["id"])
+    assert OTHER_TAG in stored.meta_tag
+    for tags in (stored.meta_tag, stored.raw_json["meta"]["tag"]):
+        assert "urn:pdhc:tag:derived" not in [t["system"] for t in tags]
+    assert excluded_reason(stored.raw_json) is None
+
+
+@pytest.mark.parametrize("meta", [
+    None, "x", {}, {"tag": None}, {"tag": "x"}, {"tag": ["x", OTHER_TAG]}])
+def test_strip_leaves_everything_else_alone(meta):
+    fhir = {"resourceType": "Observation", "meta": meta}
+    assert cn.strip_derived_tag(fhir) is fhir
+    assert cn.strip_derived_tag(None) is None
+
+
+def test_strip_does_not_change_its_input():
+    fhir = {"resourceType": "Observation", "meta": {"tag": [dict(cn.DERIVED_TAG)]}}
+    assert cn.strip_derived_tag(fhir) == {"resourceType": "Observation"}
+    assert fhir["meta"]["tag"] == [cn.DERIVED_TAG]
+
+
+# --- the clinical reads --------------------------------------------------------------------------------
+
+def test_the_clinical_reads_leave_out_active_and_withdrawn_signals(clinical_app):  # noqa: F811
+    client = clinical_app.test_client()
+    fhir = note()
+    nid, pid = store(client, fhir), fhir["subject"]["reference"].split("/")[1]
+    nx.extract_pending_notes()
+    store(client, {**fhir, "status": "corrected", "valueString": "Ny text"})
+    nx.extract_pending_notes()
+    active, withdrawn = derived(nid), derived(nid, "entered-in-error")
+    assert (len(active), len(withdrawn)) == (6, 6)
+    # one signal without a time, which the paged series would count as undated
+    active[nx.RED_FLAG].effective_at = None
+    # a row whose source is NULL is not derived and must stay
+    old = lab(subject=fhir["subject"])
+    store(client, old)
+    db.session.get(Obs, old["id"]).source = None
+    db.session.commit()
+    signal_guids = [r.guid for r in (*derived(nid).values(), *withdrawn.values())]
+    ids = {nid, old["id"]}
+
+    def get(path):
+        return client.get(f"/api/v1/clinical/{path}", headers=DASH)
+
+    (patient,) = get("patients").get_json()["patients"]
+    assert (patient["patient_guid"], patient["observation_count"]) == (pid, 2)
+
+    summary = get(f"patient/{pid}/summary").get_json()
+    assert sum(p["count"] for p in summary["parameters"]) == 2
+    assert not any(c in str(p["code"]) for p in summary["parameters"]
+                   for c in cn.NOTE_EXTRACT_CONCEPTS)
+
+    series = get(f"patient/{pid}/series").get_json()
+    assert {p["observation_guid"] for p in series["points"]} == ids
+    # signals do not use up the limit, and are not counted as undated
+    paged = get(f"patient/{pid}/series?order=desc&limit=2").get_json()
+    assert {p["observation_guid"] for p in paged["points"]} == ids
+    assert (paged["truncated"], paged["undated_count"]) == (False, 0)
+
+    for guid in signal_guids:
+        assert get(f"observation/{guid}").status_code == 404
+    for guid in ids:
+        assert get(f"observation/{guid}").status_code == 200
+
+
+def test_a_patient_with_only_signals_is_not_listed(clinical_app):  # noqa: F811
+    client = clinical_app.test_client()
+    nid = store(client, note())
+    nx.extract_pending_notes()
+    db.session.delete(db.session.get(Obs, nid))
+    db.session.commit()
+    assert len(derived()) == 6
+    assert client.get("/api/v1/clinical/patients",
+                      headers=DASH).get_json() == {"patients": [], "count": 0}
 
 
 # --- the command ------------------------------------------------------------------------------------

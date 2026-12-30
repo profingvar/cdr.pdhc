@@ -176,6 +176,10 @@ def _write_one(fhir: dict, ctx: WriteContext, *,
             f"{rt} is written only through /api/v1/record "
             f"(#1054, #1064)"), 403, {}
 
+    # T-0023: only this CDR marks a row as derived from a note. The extractor
+    # calls write_resource itself, so whatever comes through here is inbound.
+    fhir = clinical_note.strip_derived_tag(fhir)
+
     # T-0013: a Clinical Note's text and header. Before canonicalisation, so a
     # note that is refused anyway costs no upstream call.
     fhir, note_error = clinical_note.check(fhir)

@@ -1006,3 +1006,9 @@ cdr_app/tests/test_record_writers_1064.py            # +2 test (bind från based
 - cdr_app/app/api/mirror.py: `cdr.pdhc/note_extract` is a source producer; the note itself still is not sent
 - cdr_app/app/services/cambio_exclusions.py, cdr_app/app/api/external_read.py, cdr_app/app/api/patient_extract.py: derived rows never go there
 - cdr_app/tests/test_note_extractor_t0023.py (new), cdr_app/docs/01-technical-manual.md §4.2c, §7, §7c
+
+## 2026-12-30 — T-0023 Track B: Neon review blockers 1 and 2 (same branch, NOT deployed)
+- cdr_app/app/services/clinical_note.py: `strip_derived_tag`; cdr_app/app/services/ingest_pipeline.py, cdr_app/app/api/fhir_write.py: a sender's own `urn:pdhc:tag:derived` tag is removed from an inbound Observation, so it cannot hold the row back from Cambio or care
+- cdr_app/app/api/clinical_read.py: `/clinical/patients`, `/summary`, `/series` and `/observation/<guid>` leave out derived rows, active and withdrawn, in the query
+- cdr_app/app/services/note_extractor.py: a note whose clinical context names a simulator as its source is simulated too (as at ingest)
+- cdr_app/tests/test_note_extractor_t0023.py, cdr_app/docs/01-technical-manual.md §4.2c

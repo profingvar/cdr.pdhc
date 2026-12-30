@@ -209,7 +209,8 @@ def _active_notes(Obs) -> list[tuple[str, int]]:
     source and so slip past the mirror's rule that no simulated row is copied.
     """
     rows = (db.session.query(Obs.guid, Obs.version_id, Obs.raw_json["code"],
-                             Obs.source, Obs.meta_tag, ClinicalContext.sim_run_id)
+                             Obs.source, Obs.meta_tag, ClinicalContext.sim_run_id,
+                             ClinicalContext.source_service)
             .outerjoin(ClinicalContext,
                        ClinicalContext.ingest_raw_guid == Obs.ingest_raw_guid)
             .filter(clinical_note.sql_may_be_note(Obs),
@@ -217,12 +218,14 @@ def _active_notes(Obs) -> list[tuple[str, int]]:
                     db.func.coalesce(Obs.status, "").notin_(INACTIVE))
             .order_by(Obs.guid).all())
     found, simulated = {}, set()
-    for guid, version, code, source, tags, sim_run_id in rows:
+    for guid, version, code, source, tags, sim_run_id, context_source in rows:
         if not clinical_note.is_clinical_note({"code": code}):
             continue
         tagged = any(isinstance(t, dict) and t.get("system") == SIM_TAG_SYSTEM
                      for t in (tags if isinstance(tags, list) else []))
-        if tagged or synthetic_reason(source_service=source, sim_run_id=sim_run_id):
+        if tagged or synthetic_reason(source_service=source,
+                                      context_source=context_source,
+                                      sim_run_id=sim_run_id):
             simulated.add(guid)
         found[guid] = version
     return [(g, v) for g, v in found.items() if g not in simulated]
