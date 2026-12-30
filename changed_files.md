@@ -959,3 +959,12 @@ cdr_app/tests/test_record_writers_1064.py            # +2 test (bind från based
 - .gitignore, .dockerignore (new), cdr_app/.dockerignore: .env.bak*, *.pre*
 - cdr_app/.env.example: 14 missing variables, TWOGATE removed
 - cdr_app/tests/conftest.py, test_clinical_read_role_944.py, six tests with gitleaks-flagged dummy keys; new cdr_app/tests/test_qc_cdr_hardening.py
+
+## 2026-12-30 — Common Pseudonymised CDR Format v1.0, Phase 1a
+- cdr_app/app/models/resources.py: Patient live/history `birth_month`, `consent_flags`, `federation_token`
+- cdr_app/migrations/versions/5f1c2a9d7e3b_pseudonymised_cdr_format_v1.py (new)
+- cdr_app/app/services/pseudonymised_format.py (new): checks, FHIR mapping, fail-closed `consent_allows`
+- cdr_app/app/api/mirror.py: target upsert accepts and checks the three optional patient fields
+- cdr_app/app/services/resource_writer.py: FHIR Patient write fills the three columns
+- cdr_app/docs/pseudonymised_cdr_format.md (new), cdr_app/docs/01-technical-manual.md §4.3b, readme.md
+- cdr_app/tests/test_pseudonymised_cdr_format_v1.py (new); cdr_app/tests/test_record_patient_summary.py: head check no longer pins 3e8b1d6fa47c as head

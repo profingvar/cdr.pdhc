@@ -34,6 +34,7 @@ from app import db
 from app.models import AuditLog
 from app.models.resources import live_model
 from app.services.read_audit import record_read_audit
+from app.services import pseudonymised_format as fmt
 
 bp = Blueprint("mirror", __name__)
 
@@ -65,6 +66,11 @@ CONDITION_FHIR_KEYS = ("code", "clinicalStatus", "verificationStatus",
 
 PATIENT_KEYS = frozenset({"guid", "version_id", "mapping_version", "gender",
                           "birth_year"})
+#: Common Pseudonymised CDR Format v1.0 (docs/pseudonymised_cdr_format.md):
+#: birth_month, consent_flags, federation_token. Optional on the wire, so a
+#: mirror.pdhc that sends only PATIENT_KEYS keeps working; anything else is
+#: still refused.
+PATIENT_V1_FIELDS = fmt.PATIENT_V1_KEYS
 OBSERVATION_KEYS = frozenset({
     "guid", "version_id", "mapping_version", "patient_guid", "org_guid",
     "patient_org_guid", "code_canonical", "effective_at", "fhir"})
@@ -314,9 +320,11 @@ def target_manifest():
         next=rows[-1][0] if len(rows) == PAGE else None)
 
 
-def _checked(item, allowed: frozenset, guids: tuple) -> dict:
+def _checked(item, allowed: frozenset, guids: tuple,
+             optional: frozenset = frozenset()) -> dict:
     """The receiving end does not trust the sender to have dropped a field."""
-    if not isinstance(item, dict) or set(item) != allowed:
+    if not isinstance(item, dict) or not (
+            allowed <= set(item) <= allowed | optional):
         abort(422, description="a mirrored row must hold exactly the agreed fields")
     for name in guids:
         value = item[name]
@@ -327,6 +335,20 @@ def _checked(item, allowed: frozenset, guids: tuple) -> dict:
         except ValueError:
             abort(422, description=f"{name} must be a guid")
     return item
+
+
+def _checked_patient(item) -> dict:
+    """A mirrored patient: the five agreed fields, plus the v1.0 ones if sent."""
+    item = _checked(item, PATIENT_KEYS, ("guid",), PATIENT_V1_FIELDS)
+    year = item["birth_year"] or None     # the body below drops a falsy year
+    try:
+        return {**item,
+                "birth_month": fmt.check_birth_month(item.get("birth_month"), year),
+                "consent_flags": fmt.check_consent_flags(item.get("consent_flags")),
+                "federation_token": fmt.check_federation_token(
+                    item.get("federation_token"))}
+    except fmt.FormatError as e:
+        abort(422, description=str(e))
 
 
 def _put(M, guid: str, values: dict) -> None:
@@ -344,8 +366,7 @@ def _put(M, guid: str, values: dict) -> None:
 def target_upsert():
     _require("MIRROR_TARGET_KEY")
     from app.services.resource_writer import _extract_per_type_columns
-    patients = [_checked(p, PATIENT_KEYS, ("guid",))
-                for p in _json_list("patients")]
+    patients = [_checked_patient(p) for p in _json_list("patients")]
     observations = [_checked(o, OBSERVATION_KEYS,
                              ("guid", "patient_guid", "org_guid",
                               "patient_org_guid"))
@@ -367,10 +388,22 @@ def target_upsert():
         if p["gender"]:
             body["gender"] = p["gender"]
         if p["birth_year"]:
-            body["birthDate"] = f"{int(p['birth_year']):04d}"
+            # "YYYY", or "YYYY-MM" with a birth_month: both are FHIR partial
+            # dates, so a reader that takes only the year is unaffected.
+            body["birthDate"] = fmt.birth_date_text(p["birth_year"],
+                                                    p["birth_month"])
+        extensions = fmt.fhir_extensions(p["consent_flags"],
+                                         p["federation_token"])
+        if extensions:
+            body["extension"] = extensions
         # birth_date stays NULL: the column would need a day nobody may know.
+        # The v1.0 fields are written every time, so one the mirror stops
+        # sending becomes NULL (for consent: "no", fail-closed), never stale.
         _put(live_model("Patient"), p["guid"], {
             "raw_json": body, "gender": p["gender"], "source": SOURCE,
+            "birth_month": p["birth_month"],
+            "consent_flags": p["consent_flags"],
+            "federation_token": p["federation_token"],
             "version_id": p["version_id"],
             "mapping_version": p["mapping_version"]})
     for o in observations:

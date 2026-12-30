@@ -2365,3 +2365,11 @@ logged as denied. Suite 1060. Rows from before the deploy have no purpose.
 - Plan for moving diagnoses to cdr1: `plans/diagnoses_to_cdr1.md` (workspace repo).
 - Open: cdr2's purpose rule covers Observation and Patient, not Condition: a service key read Condition with no stated purpose (200).
 - Later 2026-12-25: mirror doors take diagnoses (code, status, dates); cdr2 refuses a service that reads Condition with no purpose, except icd11 and eps while the register is still there. Deployed to all four CDRs. cdr 1060, mirror 65 tests. Rollback tag `:prediag`.
+
+## 2026-12-30 — Common Pseudonymised CDR Format v1.0, Phase 1a (branch `feat/pseudonymised-cdr-format-v1`, not merged, not deployed)
+- `patient` and `patient_history` gain nullable `birth_month` (1–12), `consent_flags` (JSON) and `federation_token` (String(128), indexed on the live table). Migration `5f1c2a9d7e3b` (on `3e8b1d6fa47c`), additive, idempotent, reversible; existing rows read NULL.
+- `POST /api/v1/mirror/target/upsert` takes the three as optional patient fields, refuses bad values with 422, and writes all three every time (a field no longer sent becomes NULL). Patients sent with only the five old fields are stored exactly as before.
+- FHIR Patient reads serve them in the body: `birthDate` "YYYY-MM", extensions `urn:pdhc:fhir:extension:consent-flags` and `urn:pdhc:fhir:extension:federation-token`. The generic FHIR write fills the columns from the same body.
+- Spec: `cdr_app/docs/pseudonymised_cdr_format.md`, linked from readme.md and the technical manual §4.3b.
+- Not done here: mirror.pdhc sending the fields (Phase 1b); `/mirror/source/fetch` unchanged; the CDR does not filter on consent_flags (reader's job, fail-closed).
+- Tests: `tests/test_pseudonymised_cdr_format_v1.py` 38 passed (round trip, 16 refused values incl. birth_month 0/13, backward compatibility, fail-closed helper, migration). Full suite 1166 passed (Python 3.12, SQLite). gitleaks: no leaks.

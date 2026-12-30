@@ -345,9 +345,13 @@ def test_migration_is_the_single_head_on_top_of_flag():
     cfg = Config()
     cfg.set_main_option("script_location",
                         str(Path(__file__).resolve().parents[1] / "migrations"))
-    (head,) = ScriptDirectory.from_config(cfg).get_heads()
+    # 5f1c2a9d7e3b (pseudonymised format v1.0) went on top; this one must
+    # stay in the single line.
+    script = ScriptDirectory.from_config(cfg)
+    (head,) = script.get_heads()
     mod = _migration()
-    assert head == mod.revision == "3e8b1d6fa47c"
+    assert mod.revision == "3e8b1d6fa47c"
+    assert mod.revision in {r.revision for r in script.walk_revisions("base", head)}
     assert mod.down_revision == "c9299081d0e0" and len(mod.revision) <= 32
 
 

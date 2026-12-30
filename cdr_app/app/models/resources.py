@@ -208,6 +208,13 @@ RESOURCES = [
             db.Column("gender", db.String(16), nullable=True),
             db.Column("birth_date", db.Date, nullable=True),
             db.Column("active", db.Boolean, nullable=False, default=True),
+            # Common Pseudonymised CDR Format v1.0 (docs/pseudonymised_cdr_format.md,
+            # migration 5f1c2a9d7e3b). All three nullable, no default: every
+            # row written before them reads NULL, and NULL consent_flags is
+            # "no recorded consent" (fail-closed), never "consented".
+            db.Column("birth_month", db.SmallInteger, nullable=True),
+            db.Column("consent_flags", JSONType, nullable=True),
+            db.Column("federation_token", db.String(128), nullable=True, index=True),
         ],
         [
             db.Column("identifiers", JSONType, nullable=True),
@@ -215,6 +222,9 @@ RESOURCES = [
             db.Column("gender", db.String(16), nullable=True),
             db.Column("birth_date", db.Date, nullable=True),
             db.Column("active", db.Boolean, nullable=True),
+            db.Column("birth_month", db.SmallInteger, nullable=True),
+            db.Column("consent_flags", JSONType, nullable=True),
+            db.Column("federation_token", db.String(128), nullable=True),
         ],
     ),
     (

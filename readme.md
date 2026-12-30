@@ -58,6 +58,8 @@ gateway.pdhc                          2gate.pdhc
    GET /canonical/<table>   └─ openEHR → service.xcdr
 ```
 
+**Pseudonymised CDRs:** cdr2, cdr3 and cdrnorrland hold pseudonymised patients in the [Common Pseudonymised CDR Format v1.0](cdr_app/docs/pseudonymised_cdr_format.md) (`birth_year`, `birth_month`, `gender`, `consent_flags`, `federation_token`).
+
 **Access control:** The CDR does not face external systems directly. Only the two gateways and authorized internal services (via service keys) can write. Read access is via JWT (vårdgivare, admin) or service key (internal consumers). Patient-facing access is not in scope.
 
 ---

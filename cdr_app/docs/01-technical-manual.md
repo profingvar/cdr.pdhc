@@ -325,6 +325,18 @@ written to `cdr_read_audit`.
 > (dashboard.pdhc) in the CDR1/analyse split (#289). CDR 1 is pure storage;
 > analyse fetches raw Observations via search and aggregates locally.
 
+### 4.3b The pseudonymised patient (Common Pseudonymised CDR Format v1.0)
+
+The full specification is [pseudonymised_cdr_format.md](pseudonymised_cdr_format.md).
+`patient` and `patient_history` carry three nullable columns (migration
+`5f1c2a9d7e3b`): `birth_month` (1–12), `consent_flags` (JSON, six keys) and
+`federation_token` (HMAC hex, indexed). `POST /api/v1/mirror/target/upsert`
+accepts them as optional patient fields and refuses bad values with 422. A
+read serves them in the FHIR body: `birthDate` `"YYYY-MM"`, and the extensions
+`urn:pdhc:fhir:extension:consent-flags` and
+`urn:pdhc:fhir:extension:federation-token`. Absent or null `consent_flags`
+means no consent (fail-closed); the reader enforces it, the CDR does not filter.
+
 ### 4.4 Care-delivery clinical read surface (#468)
 
 `app/api/clinical_read.py`, mounted at `/api/v1/clinical`. This serves the

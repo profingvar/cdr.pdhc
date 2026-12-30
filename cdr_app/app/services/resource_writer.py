@@ -278,6 +278,10 @@ def _extract_per_type_columns(fhir: dict, resource_type: str) -> dict:
             except ValueError:
                 out["birth_date"] = None
         out["active"] = bool(fhir.get("active", True))
+        # Common Pseudonymised CDR Format v1.0: birth_month, consent_flags,
+        # federation_token, read from birthDate and the urn:pdhc extensions.
+        from app.services.pseudonymised_format import columns_from_fhir
+        out.update(columns_from_fhir(fhir))
     elif resource_type == "Observation":
         vq = fhir.get("valueQuantity") or {}
         out["value_quantity"] = vq.get("value")
