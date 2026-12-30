@@ -46,7 +46,10 @@ BATCH = 200
 #: Producers whose rows are real clinical process data. sim.pdhc is absent on
 #: purpose: a simulated row must never reach the mirror by way of the clinical
 #: repository. A new producer stays out until it is named here.
-SOURCE_PRODUCERS = ("gateway.pdhc", "cdr.pdhc/review")
+#: NOTE_EXTRACT_SOURCE is the coded signals this CDR derives from a Clinical
+#: Note (T-0023); the note itself is never copied, see `_eligible`.
+SOURCE_PRODUCERS = ("gateway.pdhc", "cdr.pdhc/review",
+                    clinical_note.NOTE_EXTRACT_SOURCE)
 #: Diagnoses come from the register only: icd11 checks every code at entry.
 CONDITION_PRODUCERS = ("icd11.pdhc",)
 
@@ -224,7 +227,9 @@ def _eligible(Obs):
 
     A Clinical Note is never copied (T-0022). mirror.pdhc drops it too, but one
     that is listed here is fetched again on every run, and its patient is
-    created in the target with nothing to show.
+    created in the target with nothing to show. What is copied instead is
+    the coded signals derived from it (T-0023, note_extractor.py); they are
+    withdrawn, and so leave the target, when the note is.
     """
     return and_(
         Obs.source.in_(SOURCE_PRODUCERS),

@@ -292,7 +292,8 @@ def _extract_per_type_columns(fhir: dict, resource_type: str) -> dict:
         if vc.get("coding"):
             out["value_code"] = vc["coding"][0].get("code")
         out["status"] = fhir.get("status")
-        if clinical_note.is_clinical_note(fhir):   # T-0013
+        if (clinical_note.is_clinical_note(fhir)   # T-0013
+                or clinical_note.is_note_extract(fhir)):   # T-0023
             out["care_plan_guid"] = clinical_note.care_plan_guid(fhir)
     elif resource_type == "QuestionnaireResponse":
         out["questionnaire_canonical"] = fhir.get("questionnaire")
@@ -782,8 +783,11 @@ def _mint_sync_group(*, origin_api: str, fhir_resource_guid: str,
 
 def _note_feed_fields(row, resource_type: str) -> dict:
     """T-0013: what the vidimering sync reads about a Clinical Note, the same
-    keys an ingested observation's event carries. Never the text or header."""
-    if resource_type != "Observation" or not clinical_note.is_clinical_note(row.raw_json):
+    keys an ingested observation's event carries. Never the text or header.
+    Also on a signal derived from a note (T-0023): the sync skips on `source`."""
+    if resource_type != "Observation" or not (
+            row.source == clinical_note.NOTE_EXTRACT_SOURCE
+            or clinical_note.is_clinical_note(row.raw_json)):
         return {}
     return {"status": row.status, "patient_org_guid": row.patient_org_guid,
             "data_origin": row.data_origin, "source": row.source,

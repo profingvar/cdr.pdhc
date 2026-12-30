@@ -51,6 +51,20 @@ MAX_HEADER = 120
 #: stored note can be corrected or withdrawn (#1054); a draft never gets here.
 STATUSES = ("final", "amended", "corrected", "entered-in-error")
 
+#: T-0023: the coded signals note_extractor.py derives from a note. They hold no
+#: text, and nobody in care entered or checked them. Kept here so that a guard
+#: can recognise one without importing the extractor.
+NOTE_EXTRACT_SOURCE = "cdr.pdhc/note_extract"
+DERIVED_TAG = {"system": "urn:pdhc:tag:derived", "code": "note-extract-v1"}
+NOTE_EXTRACT_CONCEPTS = {
+    "00000000-0000-4000-8000-00000000c201": "Note: Symptom Worsening",
+    "00000000-0000-4000-8000-00000000c202": "Note: Medication Adherence Issue",
+    "00000000-0000-4000-8000-00000000c203": "Note: Follow-up Requested",
+    "00000000-0000-4000-8000-00000000c204": "Note: Red Flag Mentioned",
+    "00000000-0000-4000-8000-00000000c205": "Note: Length Bucket",
+    "00000000-0000-4000-8000-00000000c206": "Note: Origin Type",
+}
+
 _GUID_RE = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", re.I)
 
 
@@ -90,6 +104,19 @@ def may_be_clinical_note(fhir) -> bool:
                    for c in _codings(fhir.get("code")))
             or any(c.get("code") == CATEGORY_CODE
                    for cat in _dicts(fhir.get("category")) for c in _codings(cat)))
+
+
+def is_note_extract(fhir) -> bool:
+    """A signal derived from a note (T-0023), by its concept or its tag. The
+    note itself never is, whatever tag its sender put on it. Where the row is at
+    hand, its ``source`` is the surer test: only this CDR sets that."""
+    if not _is_observation(fhir) or is_clinical_note(fhir):
+        return False
+    meta = fhir.get("meta")
+    tags = _dicts(meta.get("tag")) if isinstance(meta, dict) else []
+    return (any(str(c.get("code") or "").strip().lower() in NOTE_EXTRACT_CONCEPTS
+                for c in _codings(fhir.get("code")))
+            or any(all(t.get(k) == v for k, v in DERIVED_TAG.items()) for t in tags))
 
 
 def sql_may_be_note(Model):

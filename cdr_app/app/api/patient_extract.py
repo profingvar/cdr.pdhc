@@ -33,6 +33,11 @@ originals out of the journal part. Clinical Notes (T-0013, Martin 2026-12-30)
 are in the extract, in a section of their own (`clinical_notes`) with their
 own header, full text and metadata on every version. No truncation: `complete` is always true here,
 because nothing is cut.
+
+NOT IN IT (T-0023): the signals note_extractor.py derives from a Clinical Note
+for analysis. They are not journal data; the note they come from is here in
+full. Decided on `source`, which only this CDR sets, so nothing a producer
+sends can be hidden by how it is coded or tagged.
 """
 from __future__ import annotations
 
@@ -275,12 +280,18 @@ def _version(rtype: str, row, raws: dict, *, live: bool) -> dict:
     return out
 
 
+def _not_derived(Model):
+    return db.func.coalesce(Model.source, "") != clinical_note.NOTE_EXTRACT_SOURCE
+
+
 def _items(rtype: str, patient: str) -> list[dict]:
     """One item per resource of this type, every version, oldest first."""
     Live, Hist = live_model(rtype), history_model(rtype)
-    lives = {r.guid: r for r in Live.query.filter(Live.patient_guid == patient).all()}
+    lives = {r.guid: r for r in Live.query.filter(
+        Live.patient_guid == patient, _not_derived(Live)).all()}
     hists: dict[str, list] = {}
-    for h in Hist.query.filter(Hist.patient_guid == patient).all():
+    for h in Hist.query.filter(
+            Hist.patient_guid == patient, _not_derived(Hist)).all():
         hists.setdefault(h.guid, []).append(h)
     raw_ids = {r.ingest_raw_guid for r in lives.values() if r.ingest_raw_guid}
     raw_ids |= {h.ingest_raw_guid for hs in hists.values() for h in hs if h.ingest_raw_guid}

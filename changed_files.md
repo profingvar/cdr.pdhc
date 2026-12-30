@@ -997,3 +997,12 @@ cdr_app/tests/test_record_writers_1064.py            # +2 test (bind från based
 - cdr_app/app/services/review.py: the EPS endorsement export leaves out any row that may be a note
 - cdr_app/app/api/mirror.py: notes are not in the source manifest or fetch
 - cdr_app/tests/test_clinical_note_review_fixes_t0022.py (new), cdr_app/tests/test_clinical_note_t0013.py (the source door now sends no note at all), cdr_app/docs/01-technical-manual.md §4.2b
+
+## 2026-12-30 — T-0023 Track B: coded signals from Clinical Notes, extracted before the mirror (branch feat/t-0023-note-extractor, NOT deployed)
+- cdr_app/app/services/note_extractor.py (new): deterministic rules (`deterministic-v1.0.0`), the derived Observations c201..c206, the idempotent run; withdraws the signals of a corrected or withdrawn note; leaves out simulated notes
+- cdr_app/app/services/clinical_note.py: `NOTE_EXTRACT_SOURCE`, the six concepts, `is_note_extract`
+- cdr_app/app/services/resource_writer.py: a derived row keeps `care_plan_guid`, and its feed event carries `source`
+- cdr_app/app/auth.py: `flask extract-notes [--dry-run] [--limit N]`
+- cdr_app/app/api/mirror.py: `cdr.pdhc/note_extract` is a source producer; the note itself still is not sent
+- cdr_app/app/services/cambio_exclusions.py, cdr_app/app/api/external_read.py, cdr_app/app/api/patient_extract.py: derived rows never go there
+- cdr_app/tests/test_note_extractor_t0023.py (new), cdr_app/docs/01-technical-manual.md §4.2c, §7, §7c

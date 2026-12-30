@@ -349,6 +349,60 @@ Migration `c1010a1b2c3d` widens `observation(_history).value_string` from 512
 to 1024. **Run it before any producer sends notes:** Postgres refuses a longer
 note otherwise.
 
+### 4.2c Signals derived from a Clinical Note (T-0023)
+
+A note's text never leaves cdr1. `app/services/note_extractor.py` reads it here
+with fixed Swedish and English word rules (no network, no model) and stores six
+coded Observations per note version. `mirror.pdhc` copies those for analysis.
+
+| Concept (`00000000-0000-4000-8000-00000000…`) | Name | Value |
+|---|---|---|
+| `c201` | Note: Symptom Worsening | `valueBoolean` |
+| `c202` | Note: Medication Adherence Issue | `valueBoolean` |
+| `c203` | Note: Follow-up Requested | `valueBoolean` |
+| `c204` | Note: Red Flag Mentioned | `valueBoolean` |
+| `c205` | Note: Length Bucket | `short` (1–100 characters), `medium` (101–400), `long` (401–1024) |
+| `c206` | Note: Origin Type | `scheduled`, `spontaneous` (also when the note does not say) |
+
+Coded values use the system `https://plan.pdhc.se/api/v1/lookup/values`.
+
+**Run it** just before mirror.pdhc, by hand or on a cron:
+`docker exec cdr_pdhc_app flask extract-notes [--dry-run] [--limit N]`.
+It prints counts, never text: `notes_scanned`, `observations_created`,
+`observations_skipped_existing`, `observations_withdrawn`, `dry_run`.
+`--limit` caps the notes extracted, so repeated runs work through a backlog.
+
+**Rules** (`RULESET_VERSION = deterministic-v1.0.0`, word lists in `TERMS`). A
+mention is true unless a negation (`ingen`, `inte`, `ej`, `utan`, `no`, `denies`, …)
+is among the three words before it. The window stops at the end of a sentence or
+line and at `men` / `but`. One mention that stands is enough. Known limits: a
+negation further back is missed ("ingen feber, bröstsmärta eller andnöd" gives a
+red flag for `andnöd`), so is one after the word, and a conditional ("kontakta
+oss vid försämring") counts as a mention. **Change the version whenever a rule
+changes**; every note is then extracted again and the old rows are withdrawn.
+
+**The row.** `source` = `cdr.pdhc/note_extract`; `data_origin` and
+`review_status` are null; patient, organisations, CarePlan, author organisation
+and `effectiveDateTime` are the note's. `derivedFrom` names the note, `meta.tag`
+holds `urn:pdhc:tag:derived` = `note-extract-v1`, and the extension
+`urn:pdhc:fhir:extension:extractor-version` the ruleset. There is no
+`valueString`, `value_string` or note header. The guid is computed from (note guid, note
+version, concept, ruleset), and `source_request_id` is the SHA-256 of the same
+four, so a second or overlapping run stores nothing twice.
+
+**Which notes.** Status not `entered-in-error` or `cancelled`, a known patient,
+and not simulated (`sim.pdhc`, or any `sim_run_id`): a derived row carries this
+CDR's own source, and would otherwise bring simulated data past the mirror's
+producer list.
+
+**Corrected or withdrawn notes.** The next run sets the rows of a note version
+that is no longer current to `entered-in-error` (a new version, history kept).
+The mirror then stops listing them and removes its copies.
+
+**Where they do not go:** Cambio (§7), the external read door, and the patient
+extract (§7c). Feed events carry `source`, on which dashboard.pdhc's vidimering
+sync skips them.
+
 ### 4.3 FHIR read / search
 
 All under `/api/v1/fhir/` (`app/api/fhir_read.py`), reading the per-type
@@ -786,7 +840,8 @@ This is a rule in code (`app/services/cambio_exclusions.py`), not a setting:
 `skipped`, for every version; the worker skips one queued in any other way
 before it contacts Cambio; `CambioClient` refuses to send one. The logged
 reason never holds the text or header. `/fhir/*` and `/record` queue nothing
-for any resource.
+for any resource. Signals derived from a note (T-0023, §4.2c) are held back by the
+same rule.
 
 ## 7b. Access log of one patient, for a person (#1045)
 
@@ -844,7 +899,8 @@ CDR. Contract: `plans/record_pdhc_extract_contract.md`, schema
   when the author made the write, `patient` for a note the patient wrote, else
   null. The text is not in the audit row.
 - **Never included:** the Patient row (demographics, personnummer; eps owns
-  identity).
+  identity); the signals derived from a Clinical Note for analysis (T-0023, §4.2c),
+  decided on `source` alone, in live and history.
 - **Logged:** `cdr_read_audit` resource_type `PatientExtract`,
   `detail.action = patient_extract`, outcome served / denied.
 

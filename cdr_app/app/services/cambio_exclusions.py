@@ -6,6 +6,9 @@ taken back. This is a rule in code and deliberately NOT a setting: turning
 CAMBIO_DELIVERY_ENABLED on must never release a note. To change the decision,
 change this module and its tests.
 
+SIGNALS DERIVED FROM A NOTE (T-0023) are kept out by the same rule: they are
+made by a machine for analysis, and nobody in care has checked them.
+
 Asked in three places: the ingest never queues a note, the worker skips one
 that was queued some other way (before it contacts Cambio at all), and the
 client refuses to send one. The reason is stored in cambio_delivery_log and
@@ -18,19 +21,23 @@ from __future__ import annotations
 
 from app import db
 from app.models.resources import history_model, live_model
-from app.services.clinical_note import may_be_clinical_note
+from app.services.clinical_note import is_note_extract, may_be_clinical_note
 
 CLINICAL_NOTE = "excluded: a Clinical Note is not delivered to Cambio (T-0013)"
+NOTE_EXTRACT = ("excluded: a signal derived from a Clinical Note is not delivered "
+                "to Cambio (T-0023)")
 
 
 def excluded_reason(fhir) -> str | None:
     """None when this body may be delivered, else why not."""
-    return CLINICAL_NOTE if may_be_clinical_note(fhir) else None
+    if may_be_clinical_note(fhir):
+        return CLINICAL_NOTE
+    return NOTE_EXTRACT if is_note_extract(fhir) else None
 
 
 def excluded_reason_any_version(fhir) -> str | None:
-    """The same, also when another stored version of the Observation is a note:
-    a later version that lost its codes may still hold the note's text."""
+    """The same, also when another stored version of the Observation is held
+    back: a later version that lost its codes may still hold a note's text."""
     reason = excluded_reason(fhir)
     guid = fhir.get("id") if isinstance(fhir, dict) else None
     if (reason or not isinstance(guid, str)
@@ -38,6 +45,7 @@ def excluded_reason_any_version(fhir) -> str | None:
         return reason
     for M in (live_model("Observation"), history_model("Observation")):
         for (raw,) in db.session.query(M.raw_json).filter(M.guid == guid):
-            if may_be_clinical_note(raw):
-                return CLINICAL_NOTE
+            reason = excluded_reason(raw)
+            if reason:
+                return reason
     return None

@@ -741,6 +741,17 @@ def register_cli(app):
         else:
             click.echo(text)
 
+    @app.cli.command("extract-notes")
+    @click.option("--dry-run", is_flag=True, help="Count only; store nothing.")
+    @click.option("--limit", type=click.IntRange(min=1), default=None,
+                  help="Extract at most N notes in this run.")
+    def extract_notes(dry_run, limit):
+        """T-0023: derive coded signals from Clinical Notes (idempotent). Run
+        it just before mirror.pdhc. Prints counts, never a note's text."""
+        from app.services.note_extractor import extract_pending_notes
+        counts = extract_pending_notes(dry_run=dry_run, limit=limit)
+        click.echo(" ".join(f"{k}={v}" for k, v in counts.items()))
+
     @app.cli.command("backfill-live-observations")
     @click.option("--dry-run", is_flag=True,
                   help="Show what would be done without committing.")

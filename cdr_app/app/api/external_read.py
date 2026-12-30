@@ -26,7 +26,8 @@ What the partner gets, by the operator's choice:
 Never: the Patient resource, a personnummer, a name, an address, raw_json, or
 free-text notes. Fields are picked out, not filtered away, so a new column or
 JSON field stays out until someone adds it here on purpose. A Clinical Note is
-free text throughout, so it is left out as a whole datapoint (T-0013).
+free text throughout, so it is left out as a whole datapoint (T-0013), and so
+are the signals derived from it for our own analysis (T-0023).
 
 Scope, in order: the grant's organisations (on `patient_org_guid`, the Rule 24
 column), then ips's consent verdict (#422) for the grant's OWN purpose and
@@ -44,7 +45,9 @@ from flask import Blueprint, current_app, g, jsonify, request
 
 from app import db
 from app.models.resources import live_model
-from app.services.clinical_note import CONCEPT_GUID as NOTE_GUID, may_be_clinical_note
+from app.services.clinical_note import (
+    CONCEPT_GUID as NOTE_GUID, NOTE_EXTRACT_SOURCE, is_note_extract,
+    may_be_clinical_note)
 from app.services.eps_settings import eps_setting
 
 log = logging.getLogger(__name__)
@@ -184,6 +187,8 @@ def _datapoint(t: str, row) -> dict | None:
     # Any marker is enough here: this door fails closed on free-text notes.
     if t == "Observation" and (may_be_clinical_note(raw) or
                                NOTE_GUID in str(row.code_canonical or "").lower()):
+        return None
+    if t == "Observation" and (row.source == NOTE_EXTRACT_SOURCE or is_note_extract(raw)):
         return None
     if "entered-in-error" in _codes(raw.get("verificationStatus")) or raw.get("status") == "entered-in-error":
         return None
