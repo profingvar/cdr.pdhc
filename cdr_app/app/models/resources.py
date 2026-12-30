@@ -233,14 +233,14 @@ RESOURCES = [
         [
             db.Column("value_quantity", db.Numeric(18, 6), nullable=True),
             db.Column("value_unit", db.String(64), nullable=True),
-            db.Column("value_string", db.String(512), nullable=True),
+            db.Column("value_string", db.String(1024), nullable=True),
             db.Column("value_code", db.String(128), nullable=True),
             db.Column("status", db.String(32), nullable=True),
         ],
         [
             db.Column("value_quantity", db.Numeric(18, 6), nullable=True),
             db.Column("value_unit", db.String(64), nullable=True),
-            db.Column("value_string", db.String(512), nullable=True),
+            db.Column("value_string", db.String(1024), nullable=True),
             db.Column("value_code", db.String(128), nullable=True),
             db.Column("status", db.String(32), nullable=True),
         ],

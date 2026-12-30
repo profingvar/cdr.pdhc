@@ -968,3 +968,12 @@ cdr_app/tests/test_record_writers_1064.py            # +2 test (bind från based
 - cdr_app/app/services/resource_writer.py: FHIR Patient write fills the three columns
 - cdr_app/docs/pseudonymised_cdr_format.md (new), cdr_app/docs/01-technical-manual.md §4.3b, readme.md
 - cdr_app/tests/test_pseudonymised_cdr_format_v1.py (new); cdr_app/tests/test_record_patient_summary.py: head check no longer pins 3e8b1d6fa47c as head
+
+## 2026-12-30 — T-0013 Clinical Note v1.0 (branch feat/t-0013-clinical-note, NOT deployed)
+- cdr_app/app/services/clinical_note.py (new): recognise, check and describe a Clinical Note
+- cdr_app/migrations/versions/c1010a1b2c3d_clinical_note_text_width.py (new), cdr_app/app/models/resources.py: observation(_history).value_string 512 -> 1024
+- cdr_app/app/services/ingest_pipeline.py, cdr_app/app/services/resource_writer.py, cdr_app/app/api/fhir_write.py: 422 on an invalid note; CarePlan from basedOn; care_plan_guid on the change feed
+- cdr_app/app/api/clinical_read.py, cdr_app/app/api/stats.py: `clinical_note` metadata on the reads
+- cdr_app/app/api/mirror.py: the source door sends a note's codes only
+- cdr_app/app/templates/dashboard.html, cdr_app/app/static/css/pdhc.css: notes in the observation list
+- cdr_app/tests/test_clinical_note_t0013.py (new), cdr_app/docs/01-technical-manual.md §4.2b

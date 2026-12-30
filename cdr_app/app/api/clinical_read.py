@@ -43,6 +43,7 @@ from sqlalchemy import and_, func, or_
 from app import db
 from app.auth import patient_scope_clause
 from app.models.resources import live_model
+from app.services import clinical_note
 from app.services.plan_client import PlanClient
 
 bp = Blueprint("clinical_read", __name__)
@@ -214,6 +215,13 @@ def resolve_display(code: str | None) -> str | None:
         return None
 
 
+def _note_display(code: str | None) -> str | None:
+    """The Clinical Note concept names itself when plan.pdhc cannot (T-0013)."""
+    return (clinical_note.CONCEPT_NAME
+            if _concept_guid_from_canonical(code) == clinical_note.CONCEPT_GUID
+            else None)
+
+
 def _patient_name(pat) -> str:
     """Best-effort display name from a Patient row's ``names`` JSON (a list
     of FHIR HumanName dicts)."""
@@ -302,7 +310,8 @@ def patient_summary(guid):
 
     out = [{
         "code": code,
-        "display": resolve_display(code),   # human label via plan.pdhc (#471)
+        "display": (resolve_display(code)   # human label via plan.pdhc (#471)
+                    or _note_display(code)),
         "unit": unit,
         "count": int(count or 0),
         "first_observed_at": _iso(first),
@@ -494,6 +503,16 @@ def patient_series(guid):
         if last[1] is not None:            # effective_at
             next_cursor = _encode_cursor(order, last[1], last[6])
 
+    # T-0013: a note's header, origin and author are in the FHIR body. Only
+    # rows with text can be notes, so a dense numeric series loads no bodies.
+    with_text = [r[6] for r in rows if r[4]]
+    notes = {}
+    for i in range(0, len(with_text), 500):
+        for obs_guid, raw, cp in (
+                db.session.query(Obs.guid, Obs.raw_json, Obs.care_plan_guid)
+                .filter(Obs.guid.in_(with_text[i:i + 500]))):
+            notes[obs_guid] = clinical_note.describe(raw, care_plan=cp)
+
     points = [{
         "code": code,
         "at": _iso(at),
@@ -524,6 +543,9 @@ def patient_series(guid):
         "reviewed_by_user_guid": rby,
         "reviewed_by_name": rname,
         "reviewed_at": _iso(rat),
+        # T-0013: header, origin, author, CarePlan of a Clinical Note; null
+        # on every other row. The text itself is value_string.
+        "clinical_note": notes.get(obs_guid),
     } for (code, at, vq, unit, vs, org, obs_guid, txn, ingest, cp, origin,
            rstatus, endorses, rby, rname, rat, vcode) in rows]
     body = dict(patient_guid=guid, points=points, count=len(points),
@@ -640,6 +662,8 @@ def observation_detail(guid):
         "value_code": row.value_code,
         "org_guid": row.org_guid,
         "ingest_raw_guid": row.ingest_raw_guid,
+        "clinical_note": clinical_note.describe(      # T-0013
+            raw, care_plan=context.get("care_plan_guid")),
         "context": context,
         # #1044: this row's place in a review, every key present or null.
         "review": {

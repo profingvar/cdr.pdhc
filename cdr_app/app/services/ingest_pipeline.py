@@ -8,6 +8,7 @@ from app.models import (
     Activity, ClinicalContext, DedupeRegistry, AuditLog, CambioDeliveryLog,
 )
 from app.services.synthetic import synthetic_reason
+from app.services import clinical_note as _note
 from app.services import data_origin as _origin
 from app.services import review as _review
 
@@ -126,6 +127,20 @@ class IngestPipeline:
             return {"status": "rejected", "errors": [
                 "openehr_input_retired: send fhir_resource (+ canonical); "
                 "openEHR is rendered by rosetta.pdhc"]}
+
+        # T-0013: a Clinical Note's text and header, checked before anything
+        # is stored. `body` is replaced, not mutated: from here on every layer
+        # (raw, FHIR, live row) holds the same trimmed note.
+        if _note.is_clinical_note(body.get("fhir_resource")):
+            fhir, note_err = _note.check(body["fhir_resource"])
+            if not note_err and not fhir.get("id"):
+                # Without an id there is no live row and no change-feed event,
+                # so the note would be accepted and never seen by anyone.
+                note_err = ("clinical_note_id_required: a Clinical Note must "
+                            "carry an Observation.id")
+            if note_err:
+                return {"status": "rejected", "errors": [note_err]}
+            body = {**body, "fhir_resource": fhir}
 
         # #1014: refuse an unknown origin BEFORE anything is stored or
         # registered for dedupe, so a corrected resend is not a "duplicate".
@@ -565,7 +580,8 @@ def _new_observation_version(existing, fhir_resource, *, patient_guid,
 #: request.pdhc's ServiceRequest.requester_user_guid forwarded by gateway).
 #: A key the producer did not send is null, never a guess.
 FEED_OBSERVATION_KEYS = ("status", "patient_org_guid", "requester_user_guid",
-                         "service_request_guid", "data_origin", "source")
+                         "service_request_guid", "data_origin", "source",
+                         "care_plan_guid")   # T-0013
 
 
 def _emit_observation_feed(row, event_type, *, raw, context, extra=None):
@@ -577,7 +593,8 @@ def _emit_observation_feed(row, event_type, *, raw, context, extra=None):
                "requester_user_guid": ctx.get("requester_user_guid"),
                "service_request_guid": ctx.get("service_request_guid"),
                "data_origin": row.data_origin,
-               "source": row.source}
+               "source": row.source,
+               "care_plan_guid": row.care_plan_guid}
     summary.update(extra or {})
     db.session.add(ChangeFeed(
         event_type=event_type, resource_type="Observation",
@@ -797,7 +814,10 @@ def build_live_observation_row(fhir_resource, *, patient_guid, source_service,
         transaction_guid=(ctx.get("transaction_guid")
                           or ctx.get("activity_guid")),
         care_plan_guid=(ctx.get("care_plan_guid")
-                        or ctx.get("careplan_guid")),
+                        or ctx.get("careplan_guid")
+                        # T-0013: a note names its CarePlan in basedOn.
+                        or (_note.care_plan_guid(fhir_resource)
+                            if _note.is_clinical_note(fhir_resource) else None)),
         # The organisation the PATIENT was affiliated with in ips at request
         # time (#768) — NOT the performer (that is org_guid) and NOT the
         # requester (requesting_org_guid). Three different organisations.

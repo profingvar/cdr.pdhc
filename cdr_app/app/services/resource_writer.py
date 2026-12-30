@@ -41,6 +41,7 @@ from app.models.resources import (
     history_model,
     live_model,
 )
+from app.services import clinical_note
 from app.services.fhir_paths import (medication_concept, procedure_occurrence,
                                      procedure_occurrence_start)
 
@@ -291,6 +292,8 @@ def _extract_per_type_columns(fhir: dict, resource_type: str) -> dict:
         if vc.get("coding"):
             out["value_code"] = vc["coding"][0].get("code")
         out["status"] = fhir.get("status")
+        if clinical_note.is_clinical_note(fhir):   # T-0013
+            out["care_plan_guid"] = clinical_note.care_plan_guid(fhir)
     elif resource_type == "QuestionnaireResponse":
         out["questionnaire_canonical"] = fhir.get("questionnaire")
         out["authored_at"] = _parse_datetime(fhir.get("authored"))
@@ -650,7 +653,8 @@ def _insert(Live, fhir: dict, ctx: WriteContext, *,
         sync_group_id=sync_group_id,
         code_canonical=code_canonical,
         source_request_id=ctx.source_request_id,
-        payload_summary={"operation": "create"},
+        payload_summary={"operation": "create",
+                         **_note_feed_fields(row, resource_type)},
     )
 
     # NOTE: callers commit. Services do not call db.session.commit() so that
@@ -743,7 +747,8 @@ def _update_with_history(Live, Hist, existing, fhir: dict, ctx: WriteContext, *,
         sync_group_id=existing.sync_group_id,
         code_canonical=code_canonical,
         source_request_id=ctx.source_request_id,
-        payload_summary={"operation": "update", "from_version": new_version - 1},
+        payload_summary={"operation": "update", "from_version": new_version - 1,
+                         **_note_feed_fields(existing, resource_type)},
     )
 
     # NOTE: callers commit. Services do not call db.session.commit() so that
@@ -773,6 +778,16 @@ def _mint_sync_group(*, origin_api: str, fhir_resource_guid: str,
     db.session.add(sg)
     db.session.flush()
     return sg.sync_group_id
+
+
+def _note_feed_fields(row, resource_type: str) -> dict:
+    """T-0013: what the vidimering sync reads about a Clinical Note, the same
+    keys an ingested observation's event carries. Never the text or header."""
+    if resource_type != "Observation" or not clinical_note.is_clinical_note(row.raw_json):
+        return {}
+    return {"status": row.status, "patient_org_guid": row.patient_org_guid,
+            "data_origin": row.data_origin, "source": row.source,
+            "care_plan_guid": row.care_plan_guid}
 
 
 def _emit_change_feed(**kwargs):

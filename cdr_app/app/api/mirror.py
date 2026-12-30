@@ -33,6 +33,7 @@ from sqlalchemy import and_, or_
 from app import db
 from app.models import AuditLog
 from app.models.resources import live_model
+from app.services import clinical_note
 from app.services.read_audit import record_read_audit
 from app.services import pseudonymised_format as fmt
 
@@ -282,7 +283,8 @@ def source_fetch():
             "patient_org_guid": r.patient_org_guid,
             "code_canonical": r.code_canonical,
             "effective_at": _iso(r.effective_at),
-            "fhir": _care_only(r.raw_json, FHIR_KEYS),
+            "fhir": clinical_note.without_free_text(
+                _care_only(r.raw_json, FHIR_KEYS)),
         } for r in observations],
         "conditions": [{
             "guid": r.guid, "version_id": r.version_id,

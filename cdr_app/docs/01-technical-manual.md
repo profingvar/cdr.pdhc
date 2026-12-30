@@ -290,6 +290,42 @@ termbank-prefixed one and the xlate-translated one. The write proceeds either
 way; the row records the *basis*, so a later reader can tell an individually
 verified code from one admitted because its whole classification is adopted.
 
+### 4.2b Clinical Note v1.0 (T-0013)
+
+A Clinical Note is an Observation with 1..1024 characters of text in
+`valueString`. `app/services/clinical_note.py` recognises one by **any** of:
+concept GUID `00000000-0000-4000-8000-00000000c101`, LOINC `11488-4`, or
+category `clinical-note`. Both write doors (`/ingest`, `/fhir/*`) answer `422`
+and store nothing when:
+
+- the text is missing, blank or longer than 1024 Unicode characters;
+- the header (extension `urn:pdhc:fhir:extension:clinical-note-header`, or
+  `code.text`) is present but not 1..120 characters;
+- the status is not `final` (`amended`, `corrected` and `entered-in-error` are
+  accepted so that a stored note can be corrected or withdrawn, #1054). No
+  status at all is stored as `final`;
+- on `/ingest`, the Observation has no `id` (it would get no live row and no
+  change-feed event).
+
+Text and header are trimmed before counting and storing. In a batch the entry
+is `rejected` and the batch answers `200`, as for any other entry. Refusals
+never repeat the text or header.
+
+`care_plan_guid` on the row comes from the clinical context, else from
+`basedOn` (`CarePlan/<guid>`). A note without a CarePlan is **accepted** and
+shown as "not recorded". Feed events carry `care_plan_guid`; for a note written
+through `/fhir/*` they also carry `status`, `patient_org_guid`, `data_origin`
+and `source`.
+
+`/recent-observations`, `/clinical/patient/<guid>/series` and
+`/clinical/observation/<guid>` return `clinical_note` = `{header, origin,
+author, author_org_guid, care_plan_guid}`, null on every other row.
+The mirror's source door sends a note's codes only, never `code.text`.
+
+Migration `c1010a1b2c3d` widens `observation(_history).value_string` from 512
+to 1024. **Run it before any producer sends notes:** Postgres refuses a longer
+note otherwise.
+
 ### 4.3 FHIR read / search
 
 All under `/api/v1/fhir/` (`app/api/fhir_read.py`), reading the per-type

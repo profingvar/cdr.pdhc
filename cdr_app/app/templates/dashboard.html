@@ -158,6 +158,30 @@ function obsMessage(text) {
   if (tb) tb.innerHTML = '<tr><td colspan="5" class="text-muted">'
                          + escapeHtml(text) + '</td></tr>';
 }
+// T-0013: a Clinical Note, in full. Everything here is written by someone
+// outside this service (text, header, names, ids), so EVERY value goes
+// through escapeHtml, also the ones that should be a guid.
+function noteRow(o) {
+  const n = o.clinical_note;
+  const tag = {scheduled: ['badge-info', 'Scheduled'],
+               spontaneous: ['badge-warning', 'Spontaneous']}[n.origin];
+  const a = n.author;
+  const who = a ? (a.display || a.type) + (a.guid ? ' ' + shortGuid(a.guid) : '')
+                : 'not recorded';
+  const org = n.author_org_guid || o.org_guid;
+  const meta = 'Author: ' + who
+             + ' · Org: ' + (org ? shortGuid(org) : 'not recorded')
+             + ' · CarePlan: ' + (n.care_plan_guid || 'not recorded')
+             + ' · Written: ' + fmtTime(o.effective_at);
+  return '<tr class="note-row"><td>' + escapeHtml(fmtTime(o.received_at)) + '</td>'
+       + '<td><strong>Clinical Note</strong>'
+       + (tag ? '<br><span class="badge ' + tag[0] + '">' + tag[1] + '</span>' : '')
+       + '</td><td><strong>' + escapeHtml(n.header) + '</strong>'
+       + '<div class="note-text">' + escapeHtml(o.value) + '</div>'
+       + '<div class="text-muted note-meta">' + escapeHtml(meta) + '</div></td>'
+       + '<td><code>' + escapeHtml(shortGuid(o.patient_guid)) + '</code></td>'
+       + '<td>' + escapeHtml(o.source || '—') + '</td></tr>';
+}
 async function loadRecentObs() {
   if (obsRestricted) return;
   let r = null;
@@ -179,6 +203,7 @@ async function loadRecentObs() {
       return;
     }
     tb.innerHTML = d.items.map(o => {
+      if (o.clinical_note) return noteRow(o);
       const name = o.display || o.code || '—';
       const val = (o.value === null || o.value === undefined ? '—' : o.value)
                   + (o.unit ? ' ' + o.unit : '');

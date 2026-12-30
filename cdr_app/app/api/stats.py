@@ -5,6 +5,7 @@ from flask import Blueprint, current_app, g, jsonify, request
 from app import db
 from app.models import IngestRaw, FhirResource, HealthObservation, DedupeRegistry
 from app.models.resources import RESOURCES, live_model
+from app.services import clinical_note
 
 bp = Blueprint("stats", __name__)
 
@@ -190,16 +191,21 @@ def recent_observations():
                  or getattr(o, "value_code", None))
         recv = getattr(o, "received_at", None)
         eff = getattr(o, "effective_at", None)
+        note = clinical_note.describe(
+            getattr(o, "raw_json", None),
+            care_plan=getattr(o, "care_plan_guid", None))
         items.append({
             "received_at": recv.isoformat() if recv else None,
             "effective_at": eff.isoformat() if eff else None,
             "patient_guid": getattr(o, "patient_guid", None),
             "code": code,
-            "display": _disp(code),
+            "display": clinical_note.CONCEPT_NAME if note else _disp(code),
             "value": value,
             "unit": getattr(o, "value_unit", None),
             "source": getattr(o, "source", None),
             "org_guid": getattr(o, "org_guid", None),
+            # T-0013: header, origin, author, CarePlan; null on other rows.
+            "clinical_note": note,
         })
     return jsonify({"items": items, "count": len(items)}), 200
 
@@ -355,7 +361,7 @@ def concept_inventory():
                 try:
                     u = ((_json.loads(raw) or {}).get("valueQuantity")
                          or {}).get("unit")
-                except Exception:           # noqa: BLE001 — a bad body is not
+                except Exception:           # noqa: BLE001, S112 — a bad body is not
                     continue                # a reason to fail the inventory
                 _add(canon, u, 1)
 

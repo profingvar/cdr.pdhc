@@ -20,6 +20,8 @@ Errors:
     service at all, so the coding can never be translated here (#833).
     Terminal on purpose — distinct from the 503 below, which invites a
     retry.
+  - 422 + ``clinical_note_*``               a Clinical Note whose text, header
+    or status breaks the v1.0 limits (T-0013)
   - 412 Precondition Failed on stale If-Match (§1.2.h)
   - 503 + ``transient`` OperationOutcome   when xlate or plan unreachable
   - 400 / 404 / 405 for malformed bodies / unknown types / wrong verb
@@ -42,6 +44,7 @@ from app.services.canonicalisation import (
     record_whole_system_accept,
 )
 from app.auth import fhir_write_refusal, whole_system_assertion_refused_for
+from app.services import clinical_note
 from app.services.plan_client import PlanClient
 from app.services.resource_writer import (
     EtagMismatch,
@@ -171,6 +174,12 @@ def _write_one(fhir: dict, ctx: WriteContext, *,
             "error", "forbidden",
             f"{rt} is written only through /api/v1/record "
             f"(#1054, #1064)"), 403, {}
+
+    # T-0013: a Clinical Note's text and header. Before canonicalisation, so a
+    # note that is refused anyway costs no upstream call.
+    fhir, note_error = clinical_note.check(fhir)
+    if note_error:
+        return _operation_outcome("error", "value", note_error), 422, {}
 
     # #857 / #874 — checked BEFORE canonicalisation, which costs an upstream
     # round trip we would only throw away. This is an authorisation refusal,
