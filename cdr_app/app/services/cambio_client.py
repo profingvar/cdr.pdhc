@@ -9,6 +9,8 @@ import requests
 from datetime import datetime, timezone
 from flask import current_app
 
+from app.services.cambio_exclusions import excluded_reason
+
 logger = logging.getLogger(__name__)
 
 
@@ -147,7 +149,12 @@ class CambioClient:
 
     @classmethod
     def deliver_fhir_observation(cls, fhir_json, cambio_patient_id, operator_session_id=None):
-        """POST a FHIR Observation to the Cambio FHIR Gateway. Returns cambio resource id."""
+        """POST a FHIR Observation to the Cambio FHIR Gateway. Returns cambio resource id.
+
+        Refuses a Clinical Note (T-0013), so no caller can send one."""
+        reason = excluded_reason(fhir_json)
+        if reason:
+            raise ValueError(reason)
         base = cls._base_url()
         obs = dict(fhir_json)
         obs["subject"] = {"reference": f"Patient/{cambio_patient_id}"}

@@ -977,3 +977,13 @@ cdr_app/tests/test_record_writers_1064.py            # +2 test (bind från based
 - cdr_app/app/api/mirror.py: the source door sends a note's codes only
 - cdr_app/app/templates/dashboard.html, cdr_app/app/static/css/pdhc.css: notes in the observation list
 - cdr_app/tests/test_clinical_note_t0013.py (new), cdr_app/docs/01-technical-manual.md §4.2b
+
+## 2026-12-30 — T-0013 follow-up: notes from Dashboard, CarePlan mandatory (same branch, NOT deployed)
+- cdr_app/app/api/record_write.py: dashboard.pdhc may POST a Clinical Note (Observation) through /api/v1/record; no other Observation, no PUT
+- cdr_app/app/api/fhir_write.py: a note through that door is stored without asking xlate/plan
+- cdr_app/app/services/clinical_note.py, cdr_app/app/services/ingest_pipeline.py: 422 clinical_note_care_plan_missing at every write route
+- cdr_app/tests/test_clinical_note_door_t0013.py (new), cdr_app/tests/test_clinical_note_t0013.py, cdr_app/tests/test_record_writers_1064.py, cdr_app/docs/01-technical-manual.md §4.2b, §5.2c
+- LOINC corrected 11488-4 (a consult note) -> 34109-9 ("Note"), no alias: clinical_note.py, tests, manual
+- cdr_app/app/services/cambio_exclusions.py (new), cambio_worker.py, cambio_client.py, ingest_pipeline.py; cdr_app/tests/test_clinical_note_cambio_t0013.py (new); manual §7: a Clinical Note is never delivered to Cambio (Martin 2026-12-30)
+- cdr_app/tests/test_record_stage2_1054.py: Observation is no longer an always-refused type at the door (covered by test_clinical_note_door_t0013.py)
+- cdr_app/app/services/clinical_note.py: identity = the concept GUID only (as dashboard.pdhc); the mirror source door and the Cambio block still react to any marker

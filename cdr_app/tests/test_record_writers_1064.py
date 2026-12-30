@@ -108,7 +108,8 @@ def test_writer_map_and_journal_sources():
     # dashboard keeps exactly the set it had (journal posts + alert info)
     assert rw.WRITER_TYPES == {
         "dashboard.pdhc": {"Encounter", "ClinicalImpression",
-                           "AllergyIntolerance", "Flag"},
+                           "AllergyIntolerance", "Flag",
+                           "Observation"},   # T-0013: a Clinical Note only
         "eps.pdhc": {"AllergyIntolerance", "Flag", "MedicationStatement",
                      "Immunization", "Procedure", "DeviceUsage"}}
     assert set(rw.WRITER_TYPES) == set(rw.WRITERS)   # every writer is listed
@@ -265,8 +266,8 @@ def test_control_a_shared_key_lookup_would_admit_the_cross_key(client, monkeypat
 
 
 def test_refusal_after_a_valid_key_is_audited_under_the_real_writer(client):
-    r = client.post("/api/v1/record/fhir/Observation",
-                    json={"resourceType": "Observation", "status": "final",
+    r = client.post("/api/v1/record/fhir/DiagnosticReport",
+                    json={"resourceType": "DiagnosticReport", "status": "final",
                           "subject": {"reference": f"Patient/{P()}"}},
                     headers=_h(DASH))
     assert r.status_code == 403

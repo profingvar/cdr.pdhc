@@ -293,14 +293,22 @@ verified code from one admitted because its whole classification is adopted.
 ### 4.2b Clinical Note v1.0 (T-0013)
 
 A Clinical Note is an Observation with 1..1024 characters of text in
-`valueString`. `app/services/clinical_note.py` recognises one by **any** of:
-concept GUID `00000000-0000-4000-8000-00000000c101`, LOINC `11488-4`, or
-category `clinical-note`. Both write doors (`/ingest`, `/fhir/*`) answer `422`
-and store nothing when:
+`valueString`. dashboard.pdhc creates notes through `/api/v1/record` (§5.2c).
+`app/services/clinical_note.py` recognises one by the plan concept GUID
+`00000000-0000-4000-8000-00000000c101` in `code`, and by nothing else
+(`is_clinical_note`, the same rule as dashboard.pdhc). A note is also coded LOINC
+`34109-9` ("Note") and categorised `clinical-note`, but those alone do not make
+one. The two privacy guards, the mirror's source door and the Cambio block (§7),
+are wider: **any** of the three markers holds the text back
+(`may_be_clinical_note`).
+
+Every write route (`/ingest`, `/fhir/*`, `/record`) answers `422`
+and stores nothing when:
 
 - the text is missing, blank or longer than 1024 Unicode characters;
 - the header (extension `urn:pdhc:fhir:extension:clinical-note-header`, or
   `code.text`) is present but not 1..120 characters;
+- no CarePlan is named (see below);
 - the status is not `final` (`amended`, `corrected` and `entered-in-error` are
   accepted so that a stored note can be corrected or withdrawn, #1054). No
   status at all is stored as `final`;
@@ -312,9 +320,12 @@ is `rejected` and the batch answers `200`, as for any other entry. Refusals
 never repeat the text or header.
 
 `care_plan_guid` on the row comes from the clinical context, else from
-`basedOn` (`CarePlan/<guid>`). A note without a CarePlan is **accepted** and
-shown as "not recorded". Feed events carry `care_plan_guid`; for a note written
-through `/fhir/*` they also carry `status`, `patient_org_guid`, `data_origin`
+`basedOn` (`CarePlan/<guid>`). A note with neither is refused:
+`422 clinical_note_care_plan_missing`. This also holds for a correction or
+withdrawal. The `/fhir/*` and `/record` routes have no clinical context, so
+there `basedOn` is required. The reads stay tolerant and show a missing
+CarePlan as "not recorded". Feed events carry `care_plan_guid`; for a note written
+through `/fhir/*` or `/record` they also carry `status`, `patient_org_guid`, `data_origin`
 and `source`.
 
 `/recent-observations`, `/clinical/patient/<guid>/series` and
@@ -622,7 +633,25 @@ corrected and voided by dashboard. The path keeps its name (B2).
 `POST /api/v1/record/fhir/<Encounter|ClinicalImpression>` (create) and
 `PUT /api/v1/record/fhir/<Encounter|ClinicalImpression>/<guid>` (new
 version), `app/api/record_write.py`, self-authenticating
-(`auth._public_path`). No other type, no DELETE, no Bundle.
+(`auth._public_path`). The alert and summary types are in `WRITER_TYPES`.
+No other type, no DELETE, no Bundle.
+
+**Clinical Note (T-0013).** `POST /api/v1/record/fhir/Observation`, for
+`dashboard.pdhc` only, creates a Clinical Note and no other Observation:
+
+- `code` must hold the plan concept `00000000-0000-4000-8000-00000000c101` and,
+  beside it, at most LOINC `34109-9`. The category alone is not enough. Else
+  `422 clinical_note_only`.
+- Only the fields in `clinical_note.JOURNAL_KEYS` are accepted, so no second
+  value and no second free-text field. Else `422 clinical_note_unexpected_field`.
+- The status is `final` or absent, and the limits and CarePlan rule of §4.2b hold.
+- PUT is `403`: correcting a note is not in scope.
+- The codes are fixed by these checks, so neither xlate nor plan is asked (cdr1
+  has no xlate). The row's `code_canonical` is `urn:pdhc:concept/<guid>`.
+- `X-Org-Guid` is the author's unit and may differ from `X-Patient-Org-Guid`,
+  which decides who may read the note and whose list it is vidimerad from.
+- The text is stored in the row and in `ingest_raw`, never in `audit_log`, the
+  change feed, a refusal or a log line.
 
 - Headers, all required: `X-Source-Service: dashboard.pdhc`, `X-Service-Key`
   (= `DASHBOARD_JOURNAL_WRITE_KEY`; unset = the door admits nobody; any other
@@ -738,6 +767,14 @@ delivery cycle every 60 s: ensure the patient exists in Cambio (FHIR Patient
 with backoff. The X2 operator session id captured at ingest is replayed as
 `X-Operator-Session-Id` on the CDR 1 → Cambio hop so chain-of-custody
 survives the async gap. Status/retry via `/api/v1/cambio/*`.
+
+**Clinical Notes are never delivered to Cambio** (Martin, 2026-12-30, T-0013).
+This is a rule in code (`app/services/cambio_exclusions.py`), not a setting:
+`CAMBIO_DELIVERY_ENABLED` does not affect it. The ingest logs a note as
+`skipped`, for every version; the worker skips one queued in any other way
+before it contacts Cambio; `CambioClient` refuses to send one. The logged
+reason never holds the text or header. `/fhir/*` and `/record` queue nothing
+for any resource.
 
 ## 7b. Access log of one patient, for a person (#1045)
 

@@ -8,6 +8,7 @@ from app.models import (
     Activity, ClinicalContext, DedupeRegistry, AuditLog, CambioDeliveryLog,
 )
 from app.services.synthetic import synthetic_reason
+from app.services import cambio_exclusions as _cambio
 from app.services import clinical_note as _note
 from app.services import data_origin as _origin
 from app.services import review as _review
@@ -132,7 +133,10 @@ class IngestPipeline:
         # is stored. `body` is replaced, not mutated: from here on every layer
         # (raw, FHIR, live row) holds the same trimmed note.
         if _note.is_clinical_note(body.get("fhir_resource")):
-            fhir, note_err = _note.check(body["fhir_resource"])
+            _ctx = _clinical_context_from(body) or {}
+            fhir, note_err = _note.check(
+                body["fhir_resource"], care_plan=(_ctx.get("care_plan_guid")
+                                                  or _ctx.get("careplan_guid")))
             if not note_err and not fhir.get("id"):
                 # Without an id there is no live row and no change-feed event,
                 # so the note would be accepted and never seen by anyone.
@@ -374,7 +378,14 @@ class IngestPipeline:
             context_source=(context or {}).get("source_service"),
             sim_run_id=(context or {}).get("sim_run_id"),
         )
-        if synthetic:
+        # T-0013: a Clinical Note is never queued. Only a new version needs the
+        # other stored versions looked up.
+        excluded = None
+        if fhir_row:
+            excluded = (_cambio.excluded_reason(fhir_resource) if version_of is None
+                        else _cambio.excluded_reason_any_version(fhir_resource))
+        not_delivered = synthetic or excluded
+        if not_delivered:
             if fhir_row:
                 db.session.add(CambioDeliveryLog(
                     ingest_raw_guid=raw.guid,
@@ -383,7 +394,7 @@ class IngestPipeline:
                     delivery_type="fhir",
                     operator_session_id=op_sid,
                     status="skipped",
-                    last_error=synthetic,
+                    last_error=not_delivered,
                 ))
         elif has_concept_ref:
             if fhir_row:
@@ -422,7 +433,7 @@ class IngestPipeline:
                 "has_fhir": fhir_row is not None,
                 "has_canonical": canonical is not None,
                 "has_context": context is not None,
-                "cambio_eligible": has_concept_ref,
+                "cambio_eligible": has_concept_ref and not excluded,
             },
         ))
 
@@ -806,6 +817,9 @@ def build_live_observation_row(fhir_resource, *, patient_guid, source_service,
     # through the deprecation window populates the row and the context table
     # identically rather than one of them.
     ctx = context or {}
+    care_plan = ctx.get("care_plan_guid") or ctx.get("careplan_guid")
+    if _note.is_clinical_note(fhir_resource):      # T-0013: also from basedOn
+        care_plan = _note.resolve_care_plan(fhir_resource, care_plan)
     return LiveObservation(
         guid=guid,
         patient_guid=patient_guid,
@@ -813,11 +827,7 @@ def build_live_observation_row(fhir_resource, *, patient_guid, source_service,
         ingest_raw_guid=ingest_raw_guid,
         transaction_guid=(ctx.get("transaction_guid")
                           or ctx.get("activity_guid")),
-        care_plan_guid=(ctx.get("care_plan_guid")
-                        or ctx.get("careplan_guid")
-                        # T-0013: a note names its CarePlan in basedOn.
-                        or (_note.care_plan_guid(fhir_resource)
-                            if _note.is_clinical_note(fhir_resource) else None)),
+        care_plan_guid=care_plan,
         # The organisation the PATIENT was affiliated with in ips at request
         # time (#768) — NOT the performer (that is org_guid) and NOT the
         # requester (requesting_org_guid). Three different organisations.

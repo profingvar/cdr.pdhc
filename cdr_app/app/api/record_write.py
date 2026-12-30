@@ -1,7 +1,15 @@
 """#1054: the journal's WRITE door -- Encounter and ClinicalImpression, and
 since 2026-12-02 the alert information (AllergyIntolerance, Flag) and the rest
 of the patient summary (MedicationStatement, Immunization, Procedure,
-DeviceUsage), which eps.pdhc's "Ändra" page writes.
+DeviceUsage), which eps.pdhc's "Ändra" page writes. Since 2026-12-30 also the
+Clinical Note (T-0013), the ONE Observation written here:
+
+    POST /api/v1/record/fhir/Observation    dashboard.pdhc only, create only
+
+It must be coded with the note's plan concept and hold nothing but the note
+(clinical_note.journal_error); any other Observation is 422. PUT is 403:
+correcting a note is not in scope. Its codes are fixed, so this path asks
+neither xlate nor plan. Refusals and audit rows never hold its text or header.
 
 The author of a summary entry is the body's own author field
 (Flag.author, AllergyIntolerance.participant, MedicationStatement.
@@ -26,7 +34,7 @@ gates POST/PUT/Bundle for EVERY type, and the blob it mints is SU-equivalent
 and organisation-blind. A per-type allowlist bolted onto it would have to be
 re-checked inside the Bundle dispatcher, the upsert-by-body-id path and the
 dedup path, each a way to land on a row of another type or another writer.
-Here the whole surface is two verbs on two types, nothing else is routable
+Here the whole surface is two verbs on the types listed below, nothing else is routable
 (no DELETE, no Bundle), and every request must say WHO it acts for.
 
 Per request, all required:
@@ -64,6 +72,7 @@ from flask import Blueprint, current_app, g, jsonify, request
 from app import db
 from app.models import AuditLog, IngestRaw
 from app.models.resources import live_model
+from app.services import clinical_note
 from app.services.ingest_pipeline import safe_headers
 
 log = logging.getLogger(__name__)
@@ -92,10 +101,12 @@ SUMMARY_TYPES = frozenset({"AllergyIntolerance", "Flag", "MedicationStatement",
 #: is refused everything (no default), so widening RECORD_WRITE_TYPES can
 #: never silently widen a writer. eps never writes an Encounter or a medical
 #: decision; dashboard keeps exactly the set it had before the summary types
-#: were added (journal posts + alert information).
+#: were added (journal posts + alert information), plus since T-0013
+#: Observation, which CREATE_ONLY_TYPES and clinical_note.journal_error narrow
+#: to creating a Clinical Note.
 WRITER_TYPES = {
     "dashboard.pdhc": frozenset({"Encounter", "ClinicalImpression",
-                                 "AllergyIntolerance", "Flag"}),
+                                 "AllergyIntolerance", "Flag", "Observation"}),
     "eps.pdhc": SUMMARY_TYPES,
 }
 #: Whose rows may be VERSIONED here. Kept separate from WRITERS on purpose:
@@ -112,7 +123,12 @@ RECORD_WRITE_TYPES = frozenset({"Encounter", "ClinicalImpression",
                                 # Operator 2026-12-02: the rest of the
                                 # patient summary (eps's "Ändra" page).
                                 "MedicationStatement", "Immunization",
-                                "Procedure", "DeviceUsage"})
+                                "Procedure", "DeviceUsage",
+                                # T-0013: a Clinical Note, nothing else.
+                                "Observation"})
+#: Types with no PUT here (T-0013: correcting a note is not in scope).
+CREATE_ONLY_TYPES = frozenset({"Observation"})
+
 
 def _outcome(code: str, text: str) -> dict:
     return {"resourceType": "OperationOutcome",
@@ -228,6 +244,9 @@ def _write(resource_type: str, guid: str | None):
         return _refuse(403, "forbidden",
                        f"{_writer()} may write only "
                        f"{', '.join(sorted(allowed))}", **kw)
+    if guid is not None and resource_type in CREATE_ONLY_TYPES:
+        return _refuse(403, "forbidden",
+                       f"{resource_type} is created here, never changed", **kw)
     if not user:
         return _refuse(422, "required", "X-Operator-User-Guid (the acting "
                        "professional, a GUID) is required on every write", **kw)
@@ -241,6 +260,11 @@ def _write(resource_type: str, guid: str | None):
     if not patient:
         return _refuse(422, "required", "subject (or patient) must reference "
                        "one Patient/<guid>", **kw)
+    if resource_type == "Observation":
+        # Before anything is stored. The reason never repeats the note.
+        note_error = clinical_note.journal_error(fhir)
+        if note_error:
+            return _refuse(422, "invalid", note_error, **kw)
 
     Live = live_model(resource_type)
     if guid is None:                                     # POST: create only
@@ -250,8 +274,9 @@ def _write(resource_type: str, guid: str | None):
             if not new_id:
                 return _refuse(400, "value", "id must be a GUID", **kw)
             if db.session.get(Live, new_id) is not None:
-                return _refuse(409, "conflict", f"{resource_type}/{new_id} exists; "
-                               "PUT a new version with If-Match", **kw)
+                return _refuse(409, "conflict", f"{resource_type}/{new_id} exists"
+                               + ("" if resource_type in CREATE_ONLY_TYPES else
+                                  "; PUT a new version with If-Match"), **kw)
         else:
             new_id = str(uuid.uuid4())
         target = new_id

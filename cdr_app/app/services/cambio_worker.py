@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from app import db
 from app.models import (CambioDeliveryLog, ClinicalContext, FhirResource,
                         IngestRaw)
+from app.services.cambio_exclusions import excluded_reason_any_version
 from app.services.synthetic import synthetic_reason
 from .cambio_client import CambioClient
 
@@ -35,7 +36,8 @@ def run_delivery_cycle(app):
             # because that calls CambioClient.ensure_patient first — which
             # would create the synthetic PATIENT in Cambio even if the
             # observation itself were then refused.
-            reason = synthetic_reason_for(log)
+            # T-0013: the same for a Clinical Note, however it was queued.
+            reason = synthetic_reason_for(log) or excluded_reason_for(log)
             if reason:
                 log.status = "skipped"
                 log.last_error = reason
@@ -64,6 +66,13 @@ def synthetic_reason_for(log):
         context_source=ctx.source_service if ctx else None,
         sim_run_id=ctx.sim_run_id if ctx else None,
     )
+
+
+def excluded_reason_for(log):
+    """The T-0013 rule applied to a queued row, from the body it would send."""
+    row = (db.session.get(FhirResource, log.fhir_resource_guid)
+           if log.fhir_resource_guid else None)
+    return excluded_reason_any_version(row.resource_json) if row else None
 
 
 def _deliver_one(log):

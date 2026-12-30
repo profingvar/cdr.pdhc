@@ -33,7 +33,7 @@ Obs = live_model("Observation")
 
 CODINGS = {
     "concept": {"system": "https://plan.pdhc.se/concepts", "code": cn.CONCEPT_GUID},
-    "loinc": {"system": "http://loinc.org", "code": "11488-4"},
+    "loinc": {"system": "http://loinc.org", "code": "34109-9"},
 }
 
 
@@ -46,7 +46,8 @@ def note(text="Patient is well.", header="Phone call", origin="spontaneous", **e
         "code": {"coding": [
             {"system": "urn:pdhc:concept", "code": cn.CONCEPT_GUID,
              "display": "Clinical Note"},
-            *({**c, "display": "Clinical Note"} for c in CODINGS.values())],
+            {**CODINGS["concept"], "display": "Clinical Note"},
+            {**CODINGS["loinc"], "display": "Note"}],
             "text": header or "Clinical Note"},
         "subject": {"reference": f"Patient/{uuid.uuid4()}"},
         "effectiveDateTime": "2026-12-30T08:00:00+00:00",
@@ -82,10 +83,8 @@ def row(guid):
     {"code": {"coding": [CODINGS["concept"]]}},
     {"code": {"coding": [{"system": "urn:pdhc:concept",
                           "code": cn.CONCEPT_GUID.upper()}]}},
-    {"code": {"coding": [CODINGS["loinc"]]}},
-    {"code": {"text": "x"}, "category": [{"coding": [{"code": "clinical-note"}]}]},
 ])
-def test_any_one_marker_makes_it_a_note(client, fhir):
+def test_the_concept_makes_it_a_note(client, fhir):
     fhir = {"resourceType": "Observation", "id": str(uuid.uuid4()),
             "subject": {"reference": f"Patient/{uuid.uuid4()}"}, **fhir}
     assert cn.is_clinical_note(fhir)
@@ -93,14 +92,39 @@ def test_any_one_marker_makes_it_a_note(client, fhir):
     assert r.status_code == 422 and "clinical_note_empty" in r.get_json()["errors"][0]
 
 
+LOINC_ONLY = {"code": {"coding": [CODINGS["loinc"]], "text": "SECRETHEADER"},
+              "category": None}
+CATEGORY_ONLY = {"code": {"text": "SECRETHEADER"}}
+
+
+@pytest.mark.parametrize("markers", [LOINC_ONLY, CATEGORY_ONLY])
+def test_loinc_or_category_alone_is_not_a_note_but_its_text_is_guarded(
+        client, app, monkeypatch, markers):
+    fhir = note(text="SECRETTEXT" * 60, basedOn=None, **markers)
+    assert not cn.is_clinical_note(fhir) and cn.may_be_clinical_note(fhir)
+    # identity: stored as any observation (no CarePlan needed), not listed as a note
+    assert ingest(client, fhir).status_code == 202
+    (i,) = client.get("/api/v1/recent-observations", headers=ADMIN).get_json()["items"]
+    assert i["clinical_note"] is None and i["display"] != "Clinical Note"
+    # privacy: the mirror's source door sends no text or header
+    monkeypatch.setitem(app.config, "MIRROR_SOURCE_KEY", "s-key")
+    r = client.post("/api/v1/mirror/source/fetch", json={"observations": [fhir["id"]]},
+                    headers={"X-Source-Service": "mirror.pdhc", "X-Service-Key": "s-key"})
+    assert len(r.get_json()["observations"]) == 1
+    assert "SECRET" not in r.get_data(as_text=True)
+
+
 @pytest.mark.parametrize("fhir", [
     None, [], "x", {}, {"code": "x"}, {"code": {"coding": None}},
     {"code": {"coding": ["x"]}, "category": "x"}, {"category": [{"coding": {}}]},
-    {"code": {"coding": [{"system": "http://snomed.info/sct", "code": "11488-4"}]}},
+    {"code": {"coding": [{"system": "http://snomed.info/sct", "code": "34109-9"}]}},
+    # LOINC's consult note is a real document type, not a PDHC note.
+    {"code": {"coding": [{"system": "http://loinc.org", "code": "11488-4"}]}},
     {"resourceType": "Condition", "code": {"coding": [CODINGS["loinc"]]}},
 ])
 def test_other_and_malformed_bodies_are_not_notes(fhir):
     assert cn.is_clinical_note(fhir) is False
+    assert cn.may_be_clinical_note(fhir) is False
     assert cn.check(fhir) == (fhir, None) and cn.describe(fhir) is None
 
 
@@ -140,9 +164,13 @@ def test_1024_characters_are_accepted_and_stored_whole(write, text):
     ({"valueString": "a\x00b"}, "clinical_note_invalid_text"),
     ({"header": "h" * 121}, "clinical_note_header_invalid"),
     ({"header": "  "}, "clinical_note_header_invalid"),
-    ({"header": None, "code": {"coding": [CODINGS["loinc"]], "text": "h" * 121}},
+    ({"header": None, "code": {"coding": [CODINGS["concept"]], "text": "h" * 121}},
      "clinical_note_header_invalid"),
     ({"status": "preliminary"}, "clinical_note_status_invalid"),
+    ({"basedOn": None}, "clinical_note_care_plan_missing"),
+    ({"basedOn": [{"reference": "ServiceRequest/" + PLAN}]},
+     "clinical_note_care_plan_missing"),
+    ({"basedOn": [{"reference": "CarePlan/x"}]}, "clinical_note_care_plan_missing"),
 ])
 def test_a_note_outside_the_limits_is_422_and_leaves_nothing(write, change, code):
     fhir = note(**change)
@@ -215,6 +243,20 @@ def test_a_note_reaches_the_feed_as_final_with_its_careplan(write, client, origi
     assert "SECRET" not in r.get_data(as_text=True)
 
 
+def test_the_patients_unit_from_gateways_context_is_on_every_event(client):
+    """dashboard routes the vidimering task by it; org_guid is the performer."""
+    unit = "aaaaaaaa-0000-4000-8000-00000000000a"
+    fhir = note()
+    ctx = {"patient_org_guid": unit, "care_plan_guid": PLAN}
+    assert ingest(client, fhir, clinical_context=ctx).status_code == 202
+    later = {**fhir, "status": "corrected", "valueString": "New"}     # no context
+    assert ingest(client, later).status_code == 202
+    events = client.get("/api/v1/fhir/events?resource_type=Observation",
+                        headers=ADMIN).get_json()["events"]
+    assert [(e["version_id"], e["patient_org_guid"], e["org_guid"]) for e in events] == [
+        (1, unit, ORG), (2, unit, ORG)]
+
+
 def test_a_correction_is_a_new_version_and_a_withdrawal_is_possible(client):
     fhir = note()
     pid = fhir["subject"]["reference"].split("/")[1]
@@ -243,6 +285,33 @@ def test_the_context_careplan_wins_over_basedon(client):
     fhir, other = note(), str(uuid.uuid4())
     ingest(client, fhir, clinical_context={"care_plan_guid": other})
     assert row(fhir["id"]).care_plan_guid == other
+
+
+@pytest.mark.parametrize("key", ["care_plan_guid", "careplan_guid"])
+@pytest.mark.parametrize("nested", [True, False])
+def test_the_careplan_may_come_from_the_context_alone(client, key, nested):
+    fhir, context = note(basedOn=None), {key: PLAN}
+    r = ingest(client, fhir, **({"clinical_context": context} if nested else context))
+    assert r.status_code == 202, r.get_json()
+    assert row(fhir["id"]).care_plan_guid == PLAN
+
+
+def test_a_context_careplan_that_is_no_guid_does_not_count(client):
+    bad = {"care_plan_guid": "unknown"}
+    r = ingest(client, note(basedOn=None), clinical_context=bad)
+    assert "clinical_note_care_plan_missing" in r.get_json()["errors"][0]
+    fhir = note()
+    assert ingest(client, fhir, clinical_context=bad).status_code == 202
+    assert row(fhir["id"]).care_plan_guid == PLAN
+
+
+def test_a_correction_must_name_the_careplan_too(client):
+    fhir = note()
+    assert ingest(client, fhir).status_code == 202
+    later = {**fhir, "status": "corrected", "valueString": "New"}
+    del later["basedOn"]
+    assert ingest(client, later).status_code == 422
+    assert row(fhir["id"]).version_id == 1
 
 
 # --- reads --------------------------------------------------------------------------
@@ -275,7 +344,7 @@ def test_the_clinical_reads_carry_the_note(clinical_app):  # noqa: F811
 
 
 def test_missing_metadata_is_null_and_the_header_has_a_default():
-    assert cn.describe({"code": {"coding": [CODINGS["loinc"]]}}) == {
+    assert cn.describe({"code": {"coding": [CODINGS["concept"]]}}) == {
         "header": "Clinical Note", "origin": None, "author": None,
         "author_org_guid": None, "care_plan_guid": None}
 

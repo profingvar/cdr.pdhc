@@ -21,7 +21,7 @@ Errors:
     Terminal on purpose — distinct from the 503 below, which invites a
     retry.
   - 422 + ``clinical_note_*``               a Clinical Note whose text, header
-    or status breaks the v1.0 limits (T-0013)
+    or status breaks the v1.0 limits, or that names no CarePlan (T-0013)
   - 412 Precondition Failed on stale If-Match (§1.2.h)
   - 503 + ``transient`` OperationOutcome   when xlate or plan unreachable
   - 400 / 404 / 405 for malformed bodies / unknown types / wrong verb
@@ -35,6 +35,7 @@ from datetime import datetime, timezone
 from flask import Blueprint, current_app, jsonify, request
 
 from app.services.canonicalisation import (
+    CanonicalisationResult,
     Canonicaliser,
     operation_outcome_plan_miss,
     operation_outcome_transient,
@@ -197,8 +198,16 @@ def _write_one(fhir: dict, ctx: WriteContext, *,
         log.warning("whole_system_assertion_refused: %s", refusal)
         return _operation_outcome("error", "forbidden", refusal), 403, {}
 
-    canon = _get_canonicaliser()
-    result = canon.canonicalise(fhir)
+    if via_record and rt == "Observation":
+        # T-0013: the journal door lets in one Observation, the Clinical Note,
+        # and has checked that its code is the note's own concept and LOINC
+        # (clinical_note.journal_error). There is nothing to translate, and
+        # cdr1 has no xlate: asking would refuse every note (#833).
+        result = CanonicalisationResult(
+            status="ok", rewritten=fhir,
+            primary_canonical_uri=clinical_note.CONCEPT_CANONICAL)
+    else:
+        result = _get_canonicaliser().canonicalise(fhir)
 
     if result.status == "transient":
         return operation_outcome_transient(

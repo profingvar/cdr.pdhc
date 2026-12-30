@@ -328,7 +328,7 @@ def test_another_writer_key_does_not_open_the_record_door(client):
     assert live_model("Encounter").query.count() == 0
 
 
-@pytest.mark.parametrize("rtype", ["Observation", "Condition", "Patient", "Procedure"])
+@pytest.mark.parametrize("rtype", ["DiagnosticReport", "Condition", "Patient", "Procedure"])
 def test_record_door_refuses_every_other_type(client, rtype):
     pid = P()
     body = {"resourceType": rtype, "status": "final", "subject": {"reference": f"Patient/{pid}"}}

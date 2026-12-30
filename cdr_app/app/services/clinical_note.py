@@ -4,6 +4,15 @@ A Clinical Note is a FHIR Observation holding 1..1024 characters of free text.
 request, gateway and dashboard check it first; this CDR checks it again,
 because it is the last place that can refuse a note before it is a record.
 
+Every note belongs to the patient's ongoing CarePlan (Martin, 2026-12-30), so
+`check` refuses one that names none. `describe` stays tolerant: a reader shows
+what is stored and says null for what is missing.
+
+Two questions, two functions. `is_clinical_note` (the concept GUID) is what a
+note IS: limits, list, feed, reads, journal door. `may_be_clinical_note` (any
+marker) is only for the privacy guards, which fail closed. `journal_error`
+decides what dashboard may create through /api/v1/record.
+
 Never put the note's text or header in an error, a log line or the change
 feed: both are free text about a patient.
 """
@@ -13,11 +22,22 @@ import re
 
 CONCEPT_GUID = "00000000-0000-4000-8000-00000000c101"
 CONCEPT_NAME = "Clinical Note"
-LOINC_CODE = "11488-4"
+LOINC_CODE = "34109-9"      # LOINC "Note"
 #: The second spelling is what a coding is rewritten to on canonicalisation.
 LOINC_SYSTEMS = frozenset({"http://loinc.org",
                            "https://termbank.pdhc.se/CodeSystem/loinc"})
 CATEGORY_CODE = "clinical-note"
+CONCEPT_SYSTEMS = frozenset({"https://plan.pdhc.se/concepts", "urn:pdhc:concept",
+                             "https://plan.pdhc.se/api/v1/concepts"})
+#: The row's `code_canonical` for a note written through the journal door: the
+#: platform's canonical spelling of a plan concept (#787).
+CONCEPT_CANONICAL = f"urn:pdhc:concept/{CONCEPT_GUID}"
+#: All a note created through the journal door may hold. An allowlist, so no
+#: second value and no second free-text field (`note`, `text`) gets in.
+JOURNAL_KEYS = frozenset({
+    "resourceType", "id", "meta", "status", "category", "code", "subject",
+    "basedOn", "effectiveDateTime", "issued", "performer", "valueString",
+    "extension"})
 EXT_HEADER = "urn:pdhc:fhir:extension:clinical-note-header"
 EXT_ORIGIN = "urn:pdhc:fhir:extension:note-origin"
 EXT_AUTHOR_ORG = "urn:pdhc:fhir:extension:author-organization"
@@ -40,21 +60,34 @@ def _codings(concept) -> list[dict]:
     return _dicts(concept.get("coding")) if isinstance(concept, dict) else []
 
 
-def is_clinical_note(fhir) -> bool:
-    """By concept GUID, LOINC code or category: any ONE of them is enough, so
-    a producer that forgets one does not slip past the checks."""
+def _is_observation(fhir) -> bool:
     # The ingest stores a body without resourceType as an Observation.
-    if (not isinstance(fhir, dict)
-            or fhir.get("resourceType", "Observation") != "Observation"):
+    return (isinstance(fhir, dict)
+            and fhir.get("resourceType", "Observation") == "Observation")
+
+
+def is_clinical_note(fhir) -> bool:
+    """IDENTITY: the note's concept GUID in ``code``, and nothing else counts.
+    dashboard.pdhc uses the same rule, so whatever is listed as a note here
+    also gets its vidimering task there."""
+    return _is_observation(fhir) and any(
+        str(c.get("code") or "").strip().lower() == CONCEPT_GUID
+        for c in _codings(fhir.get("code")))
+
+
+def may_be_clinical_note(fhir) -> bool:
+    """PRIVACY: concept GUID, LOINC code or category, any ONE of them. For the
+    guards that keep free text inside (mirror source, Cambio), so that a note
+    which lost its concept coding is still held back. Never use it to decide
+    what a note IS."""
+    if not _is_observation(fhir):
         return False
-    for c in _codings(fhir.get("code")):
-        code = str(c.get("code") or "").strip()
-        if code.lower() == CONCEPT_GUID:
-            return True
-        if code == LOINC_CODE and c.get("system") in LOINC_SYSTEMS:
-            return True
-    return any(c.get("code") == CATEGORY_CODE
-               for cat in _dicts(fhir.get("category")) for c in _codings(cat))
+    return (is_clinical_note(fhir)
+            or any(c.get("system") in LOINC_SYSTEMS
+                   and str(c.get("code") or "").strip() == LOINC_CODE
+                   for c in _codings(fhir.get("code")))
+            or any(c.get("code") == CATEGORY_CODE
+                   for cat in _dicts(fhir.get("category")) for c in _codings(cat)))
 
 
 def _header_error(value) -> str | None:
@@ -65,12 +98,15 @@ def _header_error(value) -> str | None:
     return None
 
 
-def check(fhir: dict) -> tuple[dict, str | None]:
+def check(fhir: dict, *, care_plan=None) -> tuple[dict, str | None]:
     """``(resource to store, None)`` or ``(fhir, why it is refused)``.
 
     Anything that is not a Clinical Note is returned untouched. For a note
     the text and header are trimmed (lengths are counted after that) and an
     absent status becomes ``final``. The input is never mutated.
+
+    ``care_plan`` is the CarePlan guid of the clinical context, for a route
+    that has one (ingest); otherwise the note must name it in ``basedOn``.
     """
     if not is_clinical_note(fhir):
         return fhir, None
@@ -111,7 +147,36 @@ def check(fhir: dict) -> tuple[dict, str | None]:
     elif status not in STATUSES:
         return fhir, ("clinical_note_status_invalid: a note is stored as "
                       f"final; accepted: {', '.join(STATUSES)}")
+    if not resolve_care_plan(fhir, care_plan):
+        return fhir, ("clinical_note_care_plan_missing: a Clinical Note must "
+                      "name the patient's CarePlan (basedOn CarePlan/<guid>)")
     return out, None
+
+
+def journal_error(fhir: dict) -> str | None:
+    """Why dashboard may not create this Observation, or None.
+
+    Stricter than `is_clinical_note`: the concept must be in a plan system
+    and no other code may stand beside it, so a measurement that is merely
+    categorised as a note is refused. That is also what makes it safe to store
+    the note without asking xlate/plan about its codes (fhir_write).
+    """
+    codings = _codings(fhir.get("code"))
+    def is_concept(c):
+        return (c.get("system") in CONCEPT_SYSTEMS
+                and str(c.get("code") or "").lower() == CONCEPT_GUID)
+    if (not any(is_concept(c) for c in codings)
+            or not all(is_concept(c) or (c.get("system") in LOINC_SYSTEMS
+                                         and c.get("code") == LOINC_CODE)
+                       for c in codings)):
+        return ("clinical_note_only: the only Observation written here is a "
+                "Clinical Note, coded with its plan concept and nothing else")
+    if set(fhir) - JOURNAL_KEYS:
+        return ("clinical_note_unexpected_field: a Clinical Note written here "
+                f"may hold only {', '.join(sorted(JOURNAL_KEYS))}")
+    if fhir.get("status") not in (None, "final"):
+        return "clinical_note_status_invalid: a new note is final"
+    return check(fhir)[1]
 
 
 def _guid(value) -> str | None:
@@ -137,6 +202,11 @@ def care_plan_guid(fhir) -> str | None:
             if guid:
                 return guid
     return None
+
+
+def resolve_care_plan(fhir, stated=None) -> str | None:
+    """The clinical context's CarePlan when it is a guid, else ``basedOn``'s."""
+    return _guid(stated) or care_plan_guid(fhir)
 
 
 def describe(fhir, *, care_plan: str | None = None) -> dict | None:
@@ -182,7 +252,7 @@ def describe(fhir, *, care_plan: str | None = None) -> dict | None:
 def without_free_text(fhir: dict) -> dict:
     """For the mirror's source door: `code` and `category` as system + code.
     A note's header sits in ``code.text`` and may name the patient."""
-    if not is_clinical_note(fhir):
+    if not may_be_clinical_note(fhir):
         return fhir
 
     def coded(concept):
