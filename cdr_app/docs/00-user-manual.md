@@ -166,6 +166,7 @@ care's corrected values and never who decided.
   consent (via `ips.pdhc`) before returning data, and fails safe if that
   check can't be reached. A clinician reading their own patient on CDR 1's
   care-delivery surface is handled under the separate care-delivery basis.
+- **Clinical Notes & Extract-Before-Mirror (T-0013, T-0022, T-0023):** CDR 1 stores free-text **Clinical Notes** (up to 1,024 characters, linked to an ongoing CarePlan) for care delivery, Dashboard *vidimering*, and legal record excerpts (*journalutdrag* / discharge reports). Free-text notes never leave CDR 1 to Mirror/CDR 2, Analyse, Rosetta, Cambio, or external APIs. Optionally, CDR 1's in-process deterministic extractor (`flask extract-notes`) derives six structured coded signals (`c201`–`c206`, no free text) that Mirror copies to CDR 2 for `k`-anonymous statistics while staying hidden from clinicians' care views and *vidimering*.
 - A CDR is a *store*, not a UI — to see the data, use the platform's
   dashboards; to understand the tables, endpoints, transformation, and
   deployment, see the **technical manual** (link at the top of this page, with
