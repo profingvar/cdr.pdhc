@@ -32,7 +32,8 @@ from app.services import clinical_note
 from app.services.clinical_note import (
     DERIVED_TAG, NOTE_EXTRACT_CONCEPTS, NOTE_EXTRACT_SOURCE)
 from app.services.resource_writer import WriteContext, write_resource
-from app.services.synthetic import synthetic_reason
+from app.services.synthetic import (
+    CDR_SIM_SYSTEM, allowed_mirror_runs, allowed_run, run_ids, synthetic_reason)
 
 log = logging.getLogger(__name__)
 
@@ -42,7 +43,6 @@ CONCEPT_SYSTEM = "https://plan.pdhc.se/concepts"
 #: The system gateway.pdhc uses for a single-choice answer; the codes are the
 #: values plan.pdhc lists for c205 and c206.
 VALUE_SYSTEM = "https://plan.pdhc.se/api/v1/lookup/values"
-SIM_TAG_SYSTEM = "https://cdr.pdhc.se/CodeSystem/sim"
 
 (WORSENING, ADHERENCE, FOLLOW_UP, RED_FLAG, LENGTH_BUCKET, ORIGIN_TYPE) = (
     NOTE_EXTRACT_CONCEPTS)
@@ -186,12 +186,15 @@ def build_observation(note, concept_guid: str, value: bool | str) -> dict:
     return body
 
 
-def _write(body: dict, *, guid: str, key: str, org_guid, patient_org_guid) -> None:
+def _write(body: dict, *, guid: str, key: str, org_guid, patient_org_guid,
+           sim_run_id: str | None = None) -> None:
     concept = body["code"]["coding"][0]["code"]
     write_resource(body, WriteContext(
         org_guid=org_guid, patient_org_guid=patient_org_guid,
         source=NOTE_EXTRACT_SOURCE, source_request_id=key,
         mapping_version=RULESET_VERSION,
+        # T-0039: a signal from a simulated note stays marked as simulated.
+        sim_run_id=sim_run_id,
         primary_canonical_uri=f"urn:pdhc:concept/{concept}"),
         # By guid, never by the writer's value-based dedupe: two notes at the
         # same time with the same answer are two facts.
@@ -202,11 +205,13 @@ def _write(body: dict, *, guid: str, key: str, org_guid, patient_org_guid) -> No
 # The run
 # ---------------------------------------------------------------------------
 
-def _active_notes(Obs) -> list[tuple[str, int]]:
-    """``(guid, version)`` of every note to extract, without loading its text.
+def _active_notes(Obs) -> list[tuple[str, int, str | None]]:
+    """``(guid, version, sim run)`` of every note to extract, without loading
+    its text. The run is None for a real note.
 
     A simulated note is left out: its derived rows would carry this module's
     source and so slip past the mirror's rule that no simulated row is copied.
+    T-0039: unless its run is named in CDR_ALLOW_MIRROR_SIM_RUN_IDS.
     """
     rows = (db.session.query(Obs.guid, Obs.version_id, Obs.raw_json["code"],
                              Obs.source, Obs.meta_tag, ClinicalContext.sim_run_id,
@@ -217,18 +222,22 @@ def _active_notes(Obs) -> list[tuple[str, int]]:
                     Obs.patient_guid.isnot(None),
                     db.func.coalesce(Obs.status, "").notin_(INACTIVE))
             .order_by(Obs.guid).all())
-    found, simulated = {}, set()
+    found, simulated, runs = {}, set(), {}
     for guid, version, code, source, tags, sim_run_id, context_source in rows:
         if not clinical_note.is_clinical_note({"code": code}):
             continue
-        tagged = any(isinstance(t, dict) and t.get("system") == SIM_TAG_SYSTEM
+        tagged = any(isinstance(t, dict) and t.get("system") == CDR_SIM_SYSTEM
                      for t in (tags if isinstance(tags, list) else []))
         if tagged or synthetic_reason(source_service=source,
                                       context_source=context_source,
                                       sim_run_id=sim_run_id):
             simulated.add(guid)
+        runs.setdefault(guid, set()).update(run_ids(tags, sim_run_id))
         found[guid] = version
-    return [(g, v) for g, v in found.items() if g not in simulated]
+    allowed = allowed_mirror_runs()
+    run_of = {g: allowed_run(runs[g], allowed) for g in simulated}
+    return [(g, v, run_of.get(g)) for g, v in found.items()
+            if g not in simulated or run_of[g]]
 
 
 def _withdraw(Obs, guid: str) -> None:
@@ -238,10 +247,12 @@ def _withdraw(Obs, guid: str) -> None:
     _write({**row.raw_json, "status": "entered-in-error",
             "meta": {"tag": [dict(DERIVED_TAG)]}},
            guid=guid, key=row.source_request_id, org_guid=row.org_guid,
-           patient_org_guid=row.patient_org_guid)
+           patient_org_guid=row.patient_org_guid,
+           sim_run_id=next(iter(run_ids(row.meta_tag)), None))
 
 
-def _extract_one(Obs, guid: str, version: int, missing: list[str]) -> int:
+def _extract_one(Obs, guid: str, version: int, missing: list[str],
+                 sim_run_id: str | None = None) -> int:
     """Store the missing signals of one note; how many were stored."""
     note = db.session.get(Obs, guid)
     if note is None or note.version_id != version or note.status in INACTIVE:
@@ -257,7 +268,8 @@ def _extract_one(Obs, guid: str, version: int, missing: list[str]) -> int:
             _write(build_observation(note, concept, signals[concept]),
                    guid=derived_guid(guid, version, concept),
                    key=dedupe_key(guid, version, concept),
-                   org_guid=note.org_guid, patient_org_guid=note.patient_org_guid)
+                   org_guid=note.org_guid, patient_org_guid=note.patient_org_guid,
+                   sim_run_id=sim_run_id)
         db.session.commit()
     except IntegrityError:           # another run stored them first
         db.session.rollback()
@@ -279,13 +291,16 @@ def extract_pending_notes(*, dry_run: bool = False, limit: int | None = None) ->
                   .filter(Obs.source == NOTE_EXTRACT_SOURCE).all())
     current: set[str] = set()
     pending, skipped = [], 0
-    for guid, version in notes:
+    for guid, version, run in notes:
         wanted = {c: derived_guid(guid, version, c) for c in NOTE_EXTRACT_CONCEPTS}
         current.update(wanted.values())
-        missing = [c for c, g in wanted.items() if g not in stored]
+        # T-0039: taking a run off the list withdraws its signals; listing it
+        # again brings the same rows back.
+        missing = [c for c, g in wanted.items()
+                   if g not in stored or (run and stored[g] in INACTIVE)]
         skipped += len(wanted) - len(missing)
         if missing:
-            pending.append((guid, version, missing))
+            pending.append((guid, version, missing, run))
     outdated = sorted(g for g, status in stored.items()
                       if status not in INACTIVE and g not in current)
 
@@ -294,10 +309,11 @@ def extract_pending_notes(*, dry_run: bool = False, limit: int | None = None) ->
             _withdraw(Obs, guid)
         db.session.commit()
     created = done = 0
-    for guid, version, missing in pending:
+    for guid, version, missing, run in pending:
         if limit is not None and done >= limit:
             break
-        n = len(missing) if dry_run else _extract_one(Obs, guid, version, missing)
+        n = (len(missing) if dry_run
+             else _extract_one(Obs, guid, version, missing, run))
         created += n
         done += bool(n)
     counts = {"notes_scanned": len(notes), "observations_created": created,

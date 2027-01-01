@@ -28,14 +28,16 @@ import uuid
 from datetime import datetime, timezone
 
 from flask import Blueprint, abort, current_app, g, jsonify, request
-from sqlalchemy import and_, or_
+from sqlalchemy import Text, and_, cast, or_, select
 
 from app import db
-from app.models import AuditLog
+from app.models import AuditLog, ClinicalContext
 from app.models.resources import live_model
 from app.services import clinical_note
 from app.services.read_audit import record_read_audit
 from app.services import pseudonymised_format as fmt
+from app.services.synthetic import (
+    SYNTHETIC_SOURCES, allowed_mirror_runs, allowed_run, run_ids)
 
 bp = Blueprint("mirror", __name__)
 
@@ -45,7 +47,8 @@ BATCH = 200
 
 #: Producers whose rows are real clinical process data. sim.pdhc is absent on
 #: purpose: a simulated row must never reach the mirror by way of the clinical
-#: repository. A new producer stays out until it is named here.
+#: repository. A new producer stays out until it is named here. The exception is
+#: a run named in CDR_ALLOW_MIRROR_SIM_RUN_IDS (T-0039), see `_from_producer`.
 #: NOTE_EXTRACT_SOURCE is the coded signals this CDR derives from a Clinical
 #: Note (T-0023); the note itself is never copied, see `_eligible`.
 SOURCE_PRODUCERS = ("gateway.pdhc", "cdr.pdhc/review",
@@ -218,7 +221,45 @@ def guard_mirrored_rows():
 
 # -- source ---------------------------------------------------------------
 
-def _eligible(Obs):
+def _from_producer(Row, producers: tuple, runs: frozenset):
+    """The row's producer is listed, or it may be from an allowed simulated run.
+
+    For a simulated row this only narrows the search (any tag holding the run id
+    as a whole value matches, in any key order); `_blocked` decides.
+    """
+    listed = Row.source.in_(producers)
+    if not runs:
+        return listed
+    of_run = [Row.ingest_raw_guid.in_(
+        select(ClinicalContext.ingest_raw_guid)
+        .where(ClinicalContext.sim_run_id.in_(sorted(runs))))]
+    of_run += [cast(Row.meta_tag, Text).contains(f'"{r}"', autoescape=True)
+               for r in sorted(runs)]
+    return or_(listed, and_(Row.source.in_(sorted(SYNTHETIC_SOURCES)), or_(*of_run)))
+
+
+def _blocked(rows, runs: frozenset) -> set[str]:
+    """The guids among ``rows`` that are simulated and not from an allowed run.
+
+    A signal derived from a simulated note is asked too: it carries this CDR's
+    own source, and must stop at once when its run is taken off the list, not
+    first when `flask extract-notes` has withdrawn it.
+    """
+    stated = {r.guid: run_ids(r.meta_tag) for r in rows}
+    simulated = [r for r in rows if r.source in SYNTHETIC_SOURCES
+                 or (r.source == clinical_note.NOTE_EXTRACT_SOURCE and stated[r.guid])]
+    raws = {r.ingest_raw_guid for r in simulated if r.ingest_raw_guid}
+    context: dict[str, set] = {}
+    if raws:
+        for raw, run in (db.session.query(ClinicalContext.ingest_raw_guid,
+                                          ClinicalContext.sim_run_id)
+                         .filter(ClinicalContext.ingest_raw_guid.in_(raws))):
+            context.setdefault(raw, set()).add(run)
+    return {r.guid for r in simulated if not allowed_run(
+        stated[r.guid] | (context.get(r.ingest_raw_guid, set()) - {None, ""}), runs)}
+
+
+def _eligible(Obs, runs: frozenset):
     """Care's own data, in its current version.
 
     A patient-reported answer is never copied itself. When care approves it,
@@ -232,7 +273,7 @@ def _eligible(Obs):
     withdrawn, and so leave the target, when the note is.
     """
     return and_(
-        Obs.source.in_(SOURCE_PRODUCERS),
+        _from_producer(Obs, SOURCE_PRODUCERS, runs),
         Obs.patient_guid.isnot(None),
         Obs.review_status.is_(None),
         or_(Obs.data_origin.is_(None), Obs.data_origin != "patient_generated"),
@@ -241,10 +282,10 @@ def _eligible(Obs):
         ~clinical_note.sql_may_be_note(Obs))
 
 
-def _eligible_condition(Con):
+def _eligible_condition(Con, runs: frozenset):
     """A diagnosis as it stands in the register, unless entered by mistake."""
     return and_(
-        Con.source.in_(CONDITION_PRODUCERS),
+        _from_producer(Con, CONDITION_PRODUCERS, runs),
         Con.patient_guid.isnot(None),
         Con.review_status.is_(None),
         or_(Con.data_origin.is_(None), Con.data_origin != "patient_generated"),
@@ -263,27 +304,38 @@ def source_manifest():
         abort(400, description="kind must be Observation or Condition")
     Row, Pat = live_model(kind), live_model("Patient")
     after = request.args.get("after", "")
+    runs = allowed_mirror_runs()
     rows = (db.session.query(Row.guid, Row.patient_guid, Row.version_id,
-                             Pat.version_id)
+                             Pat.version_id.label("patient_version_id"),
+                             Row.source, Row.meta_tag, Row.ingest_raw_guid)
             .outerjoin(Pat, Pat.guid == Row.patient_guid)
-            .filter(_ELIGIBLE[kind](Row), Row.guid > after)
+            .filter(_ELIGIBLE[kind](Row, runs), Row.guid > after)
             .order_by(Row.guid).limit(PAGE).all())
+    blocked = _blocked(rows, runs)
+    # `next` follows the rows read, so a page may be short and not the last.
     return jsonify(
-        items=[{"guid": g, "patient_guid": p, "version_id": v,
-                "patient_version_id": pv} for g, p, v, pv in rows],
-        next=rows[-1][0] if len(rows) == PAGE else None)
+        items=[{"guid": r.guid, "patient_guid": r.patient_guid,
+                "version_id": r.version_id,
+                "patient_version_id": r.patient_version_id}
+               for r in rows if r.guid not in blocked],
+        next=rows[-1].guid if len(rows) == PAGE else None)
 
 
 @bp.post("/source/fetch")
 def source_fetch():
     _require("MIRROR_SOURCE_KEY")
     Obs, Pat, Con = map(live_model, ("Observation", "Patient", "Condition"))
-    conditions = (db.session.query(Con)
-                  .filter(_eligible_condition(Con),
-                          Con.guid.in_(_json_list("conditions"))).all())
-    observations = (db.session.query(Obs)
-                    .filter(_eligible(Obs), Obs.guid.in_(_json_list("observations")))
-                    .all())
+    runs = allowed_mirror_runs()
+
+    def wanted(Row, eligible, name):
+        rows = (db.session.query(Row)
+                .filter(eligible(Row, runs), Row.guid.in_(_json_list(name))).all())
+        blocked = _blocked(rows, runs)
+        return [r for r in rows if r.guid not in blocked]
+    conditions = wanted(Con, _eligible_condition, "conditions")
+    observations = wanted(Obs, _eligible, "observations")
+    # By guid, whoever wrote the patient: the job asks only for the patients of
+    # the rows it was given above.
     patients = (db.session.query(Pat)
                 .filter(Pat.guid.in_(_json_list("patients"))).all())
     out = {

@@ -1012,3 +1012,10 @@ cdr_app/tests/test_record_writers_1064.py            # +2 test (bind från based
 - cdr_app/app/api/clinical_read.py: `/clinical/patients`, `/summary`, `/series` and `/observation/<guid>` leave out derived rows, active and withdrawn, in the query
 - cdr_app/app/services/note_extractor.py: a note whose clinical context names a simulator as its source is simulated too (as at ingest)
 - cdr_app/tests/test_note_extractor_t0023.py, cdr_app/docs/01-technical-manual.md §4.2c
+
+## 2027-01-01 — T-0039: named simulated runs may pass the mirror (branch feat/t-0039-mirror-sim-run-allowlist, NOT deployed)
+- cdr_app/app/__init__.py, cdr_app/.env.example: `CDR_ALLOW_MIRROR_SIM_RUN_IDS`, exact sim_run_ids, empty by default
+- cdr_app/app/services/synthetic.py: `allowed_mirror_runs`, `run_ids`, `allowed_run`; `synthetic_reason` (Cambio) unchanged
+- cdr_app/app/services/note_extractor.py: notes of an allowed run are extracted; the derived rows carry the run id; a run listed again gets its withdrawn signals back
+- cdr_app/app/api/mirror.py: Observations and Conditions of an allowed run in the source manifest and fetch; Clinical Notes still never
+- cdr_app/tests/test_mirror_sim_run_allowlist_t0039.py (new), cdr_app/docs/01-technical-manual.md §4.2c, §4.2d, §9

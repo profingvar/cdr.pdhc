@@ -396,7 +396,8 @@ four, so a second or overlapping run stores nothing twice.
 **Which notes.** Status not `entered-in-error` or `cancelled`, a known patient,
 and not simulated (`sim.pdhc`, or any `sim_run_id`): a derived row carries this
 CDR's own source, and would otherwise bring simulated data past the mirror's
-producer list.
+producer list. The exception is a run named in `CDR_ALLOW_MIRROR_SIM_RUN_IDS`
+(§4.2d).
 
 **Corrected or withdrawn notes.** The next run sets the rows of a note version
 that is no longer current to `entered-in-error` (a new version, history kept).
@@ -408,6 +409,36 @@ either and a derived guid gives 404. Any `urn:pdhc:tag:derived` tag on an inboun
 Observation is removed before it is stored, so a sender cannot use it to hold an
 ordinary observation back. Feed events carry `source`, on which dashboard.pdhc's vidimering
 sync skips them.
+
+### 4.2d Simulated runs through the mirror (T-0039)
+
+For an end-to-end demonstration only. Rows from `sim.pdhc` stay out of
+`flask extract-notes` and of the mirror's source door, unless cdr1's `.env` names
+their run:
+
+`CDR_ALLOW_MIRROR_SIM_RUN_IDS=<sim_run_id>[,<sim_run_id>…]`
+
+- **Default empty: no run is allowed.** Only exact ids count (letters, digits,
+  `.`, `_`, `:`, `-`, at most 64). `*` and anything else is ignored with a
+  warning in the log.
+- **The run of a row** is read from `clinical_context.sim_run_id` and from
+  `meta.tag`: `https://sim.pdhc.se/CodeSystem/synthetic/run` (`code`), and
+  `https://cdr.pdhc.se/CodeSystem/sim` (`display`), which this CDR stamps from
+  `X-Sim-Run-Id`. There is no run column on the FHIR tables. A row that names no
+  run, or two different ones, stays out.
+- **What passes:** the run's Observations and Conditions in the manifest and
+  fetch, and c201..c206 from its Clinical Notes. The derived rows keep
+  `source` = `cdr.pdhc/note_extract` and carry the run id in `meta.tag`.
+  Consent is still decided per patient by mirror.pdhc.
+- **What never passes:** a Clinical Note through the mirror, and any simulated
+  row to Cambio (§7). Neither rule reads this setting.
+- **Patients** are fetched by guid whoever wrote them, as before: mirror.pdhc
+  asks only for the patients of rows in the manifest. CarePlans are not mirrored.
+- **Turn it off** by emptying the value and recreating the app container. The
+  source door stops listing the run at once, the next `flask extract-notes`
+  withdraws its signals, and the next mirror run removes the copies (its
+  mass-delete guard may need `--allow-mass-delete`). In the target a copied row
+  has `source` = `mirror.pdhc` and nothing that says it is simulated.
 
 ### 4.3 FHIR read / search
 
@@ -935,6 +966,7 @@ to read the body cross-origin and drive the real status/DB dots.
 | `CDR_CLINICAL_READ` | `true` (default) on cdr1, `false` on cdr2/cdr3 (#944) |
 | `CDR_INSTANCE` | Compose prefix and grant name; unset on cdr1, `cdr_pdhc_2` / `cdr_pdhc_3` |
 | `MIRROR_SOURCE_KEY` / `MIRROR_TARGET_KEY` | Pseudonymised mirror; source on cdr1, target on cdr2 |
+| `CDR_ALLOW_MIRROR_SIM_RUN_IDS` | Simulated runs the mirror may copy, exact `sim_run_id`s, comma-separated (§4.2d). Empty (default) = none. **cdr1 only**, demonstrator |
 | `ICD11_PDHC_SERVICE_KEY` / `EPS_PDHC_SERVICE_KEY` / `EPS_RECORD_WRITE_KEY` | icd11 Condition writes; eps reads; eps record writes |
 | `MAPPING_VERSION` | Optional; stamped on FHIR writes |
 | `SSO_BASE_URL` / `SSO_CLIENT_ID` / `SSO_CLIENT_SECRET` / `SSO_CALLBACK_URL` | SSO validation |

@@ -153,6 +153,12 @@ def create_app(config_override=None):
     app.config["MIRROR_SOURCE_KEY"] = os.environ.get("MIRROR_SOURCE_KEY", "")
     app.config["MIRROR_TARGET_KEY"] = os.environ.get("MIRROR_TARGET_KEY", "")
 
+    # T-0039: simulated runs the mirror may copy, by exact sim_run_id, comma
+    # separated. Empty (the default) admits none. Read through
+    # services/synthetic.allowed_mirror_runs; never consulted for Cambio.
+    app.config["CDR_ALLOW_MIRROR_SIM_RUN_IDS"] = os.environ.get(
+        "CDR_ALLOW_MIRROR_SIM_RUN_IDS", "")
+
     # CDR_ENV: "production" unless set. Only "development" / "testing" relax
     # the startup guard below (local runs without SSO or a real secret).
     app.config["CDR_ENV"] = (os.environ.get("CDR_ENV", "").strip().lower()
